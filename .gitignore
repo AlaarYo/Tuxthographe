@@ -1,0 +1,34 @@
+# Environnements Python & build
+.venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+dist/
+build/
+*.spec
+.pytest_cache/
+
+# Secrets & configuration locale
+.env
+config.json
+history.json
+source.json
+install_source.json
+
+# Logs & rapports de test générés localement
+tuxthographe.log*
+test_reports/
+*.jsonl
+
+# Nix / direnv
+result
+result-*
+.direnv/
+.envrc
+
+# Éditeurs & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

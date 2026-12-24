@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Tuxthographe — Tux Professeur">
+  <title>Tuxthographe — Tux Professeur</title>
+  <!-- Badge circulaire clair minimaliste -->
+  <circle cx="128" cy="128" r="118" fill="#EEF2F6" stroke="#334155" stroke-width="6"/>
+
+  <!-- Pattes ambre-orange -->
+  <path d="M 78 192 C 96 192 104 202 102 212 C 100 218 88 218 78 218 C 68 218 56 218 54 212 C 52 202 60 192 78 192 Z" fill="#F59E0B"/>
+  <path d="M 138 192 C 156 192 164 202 162 212 C 160 218 148 218 138 218 C 128 218 116 218 114 212 C 112 202 120 192 138 192 Z" fill="#F59E0B"/>
+
+  <!-- Aile gauche -->
+  <path d="M 62 112 C 44 124 32 148 38 168 C 42 176 52 168 58 148 C 62 134 64 122 62 112 Z" fill="#111827"/>
+
+  <!-- Silhouette continue du corps & tête -->
+  <path d="M 108 36 C 138 36 153 58 152 86 C 151 102 166 122 166 152 C 166 186 144 206 108 206 C 72 206 50 186 50 152 C 50 122 65 102 64 86 C 63 58 78 36 108 36 Z" fill="#111827"/>
+
+  <!-- Ventre blanc -->
+  <path d="M 108 106 C 134 106 150 130 150 158 C 150 186 132 200 108 200 C 84 200 66 186 66 158 C 66 130 82 106 108 106 Z" fill="#FFFFFF"/>
+
+  <!-- Baguette de professeur (en bois, effilée, pointant vers un tableau imaginaire) -->
+  <polygon points="164,144 170,147 183,124 177,121" fill="#451A03"/>
+  <polygon points="177,121 183,124 205,72 202,70" fill="#B45309"/>
+  <polygon points="202,70 205,72 208,64 205,62" fill="#F8FAFC"/>
+
+  <!-- Aile droite tendue tenant la baguette -->
+  <path d="M 152 112 C 170 110 186 114 190 124 C 193 132 182 138 156 140 C 152 130 150 120 152 112 Z" fill="#111827"/>
+
+  <!-- Yeux expressifs façon Tux classique -->
+  <ellipse cx="92.5" cy="79" rx="12.5" ry="15" fill="#FFFFFF"/>
+  <ellipse cx="122.5" cy="80" rx="11.5" ry="14" fill="#FFFFFF"/>
+  <ellipse cx="96" cy="80.5" rx="5" ry="6.5" fill="#111827"/>
+  <ellipse cx="125.5" cy="81" rx="4.5" ry="6" fill="#111827"/>
+  <circle cx="95" cy="78" r="1.5" fill="#FFFFFF"/>
+  <circle cx="125" cy="79" r="1.5" fill="#FFFFFF"/>
+
+  <!-- Lunettes minimalistes -->
+  <circle cx="90" cy="77" r="17" fill="#38BDF8" fill-opacity="0.12" stroke="#94A3B8" stroke-width="4.2"/>
+  <circle cx="125" cy="78" r="16" fill="#38BDF8" fill-opacity="0.12" stroke="#94A3B8" stroke-width="4.2"/>
+  <line x1="106" y1="77" x2="110" y2="77" stroke="#94A3B8" stroke-width="4.2" stroke-linecap="round"/>
+  <line x1="65" y1="75" x2="73" y2="77" stroke="#94A3B8" stroke-width="3.0" stroke-linecap="round"/>
+  <line x1="141" y1="77" x2="149" y2="75" stroke="#94A3B8" stroke-width="3.0" stroke-linecap="round"/>
+
+  <!-- Bec orange arrondi -->
+  <path d="M 108 92 C 118 92 128 97 128 102 C 128 107 116 118 108 118 C 100 118 88 107 88 102 C 88 97 98 92 108 92 Z" fill="#F97316"/>
+</svg>
