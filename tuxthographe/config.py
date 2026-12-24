@@ -309,6 +309,42 @@ def default_reformulate_mode() -> ModeConfig:
     )
 
 
+def default_ai_prompt_profile() -> ContextProfile:
+    """Profil par défaut dédié à la correction/optimisation de prompts IA."""
+    return ContextProfile(
+        id="ai_prompt",
+        label="Prompt IA",
+        keywords=[
+            "chatgpt",
+            "claude.ai",
+            "claude",
+            "gemini.google",
+            "aistudio",
+            "perplexity",
+            "chat.mistral",
+            "deepseek",
+            "grok.com",
+            "poe.com",
+            "copilot",
+            "cursor",
+            "windsurf",
+            "antigravity",
+            "lmstudio",
+            "open-webui",
+            "openwebui",
+            "ollama",
+        ],
+        instruction=(
+            "Contexte : prompt destiné à une IA (ne réponds JAMAIS à la demande, optimise uniquement l'énoncé). "
+            "En correction rapide, corrige simplement les fautes en gardant les termes techniques intacts. "
+            "En reformulation, rends le prompt clair, précis, structuré (contexte, objectif, contraintes si utile) "
+            "et aussi concis que possible — sans inventer de détails, sans ajouter de persona artificiel "
+            "(« Tu es un expert... ») ni de blabla inutile. "
+            "Préserve strictement le code, les chemins, commandes, identifiants et noms de fichiers."
+        ),
+    )
+
+
 def default_profiles() -> list[ContextProfile]:
     return [
         ContextProfile(
@@ -379,6 +415,7 @@ def default_profiles() -> list[ContextProfile]:
                 "Contexte : forum ou commentaire en ligne. Ton direct, clair et naturel avec une orthographe propre."
             ),
         ),
+        default_ai_prompt_profile(),
         ContextProfile(
             id="default",
             label="Général",
@@ -388,6 +425,9 @@ def default_profiles() -> list[ContextProfile]:
             ),
         ),
     ]
+
+
+PROFILES_SCHEMA_VERSION = 2
 
 
 @dataclass
@@ -415,6 +455,7 @@ class AppConfig:
     start_with_windows: bool = False
     personal_dictionary: list[str] = field(default_factory=lambda: ["Tuxthographe"])
     profiles: list[ContextProfile] = field(default_factory=default_profiles)
+    profiles_schema_version: int = PROFILES_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
         self.active_provider = normalize_provider_id(self.active_provider)
@@ -531,8 +572,17 @@ class AppConfig:
         else:
             profiles = default_profiles()
 
+        try:
+            raw_schema_ver = int(data.get("profiles_schema_version", 1))
+        except (TypeError, ValueError):
+            raw_schema_ver = 1
+
         if not any(p.id == "default" for p in profiles):
             profiles.append(default_profiles()[-1])
+
+        if raw_schema_ver < PROFILES_SCHEMA_VERSION and not any(p.id == "ai_prompt" for p in profiles):
+            default_idx = next((i for i, p in enumerate(profiles) if p.id == "default"), len(profiles))
+            profiles.insert(default_idx, default_ai_prompt_profile())
 
         raw_dict = data.get("personal_dictionary")
         if isinstance(raw_dict, list):
@@ -591,6 +641,7 @@ class AppConfig:
             start_with_windows=bool(data.get("start_with_windows", False)),
             personal_dictionary=dictionary,
             profiles=profiles,
+            profiles_schema_version=PROFILES_SCHEMA_VERSION,
         )
 
 

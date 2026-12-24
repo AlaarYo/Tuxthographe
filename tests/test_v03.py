@@ -17,7 +17,16 @@ from tuxthographe.claude_client import (
     build_claude_request_payload,
     format_claude_error,
 )
-from tuxthographe.config import AppConfig, DPAPI_PREFIX, ModeConfig, load_config, save_config
+from tuxthographe.config import (
+    AppConfig,
+    DPAPI_PREFIX,
+    ModeConfig,
+    PROFILES_SCHEMA_VERSION,
+    default_profiles,
+    load_config,
+    render_system_prompt,
+    save_config,
+)
 from tuxthographe.context import build_window_context, is_browser_exe, resolve_profile_with_match
 from tuxthographe.controller import TuxthographeController
 from tuxthographe.icon_art import create_tux_icon, export_brand_assets, render_tux_svg, save_tux_ico
@@ -485,6 +494,71 @@ class TestUpdaterAndInstallers(unittest.TestCase):
             "installers/windows/Desinstaller_Tuxthographe.bat",
         ):
             self.assertTrue((root / bat).exists(), f"Manquant : {bat}")
+
+
+class TestAIPromptProfile(unittest.TestCase):
+    def test_default_profiles_contains_ai_prompt_before_default(self) -> None:
+        profiles = default_profiles()
+        ids = [p.id for p in profiles]
+        self.assertIn("ai_prompt", ids)
+        self.assertIn("default", ids)
+        ai_idx = ids.index("ai_prompt")
+        default_idx = ids.index("default")
+        self.assertLess(ai_idx, default_idx)
+        self.assertEqual(profiles[ai_idx].label, "Prompt IA")
+
+    def test_ai_prompt_matching_and_priority(self) -> None:
+        profiles = AppConfig().profiles
+        cases = [
+            ("chrome.exe", "Nouvelle discussion - Google Chrome", "https://chatgpt.com/c/123", "ai_prompt"),
+            ("chrome.exe", "Claude - Google Chrome", "https://claude.ai/new", "ai_prompt"),
+            ("Claude.exe", "Claude", "", "ai_prompt"),
+            ("firefox.exe", "Gemini - Mozilla Firefox", "https://gemini.google.com/app", "ai_prompt"),
+            ("Cursor.exe", "tuxthographe - Cursor", "", "ai_prompt"),
+            ("Antigravity.exe", "Tuxthographe - Antigravity", "", "ai_prompt"),
+            ("chrome.exe", "Message de Claude - Gmail - Google Chrome", "", "mail_pro"),
+        ]
+        for exe, title, url, expected in cases:
+            with self.subTest(exe=exe, title=title, url=url):
+                prof, _ = resolve_profile_with_match(exe, title, url, profiles)
+                self.assertEqual(prof.id, expected)
+
+    def test_legacy_config_migration_and_respects_user_deletion(self) -> None:
+        legacy = {
+            "profiles": [
+                {"id": "chat", "label": "Chat / Messagerie", "keywords": ["discord"], "instruction": "Chat."},
+                {"id": "default", "label": "Général", "keywords": [], "instruction": "Général."},
+            ]
+        }
+        migrated = AppConfig.from_dict(legacy)
+        ids = [p.id for p in migrated.profiles]
+        self.assertEqual(ids, ["chat", "ai_prompt", "default"])
+        self.assertEqual(migrated.profiles_schema_version, PROFILES_SCHEMA_VERSION)
+
+        deleted_by_user = {
+            "profiles_schema_version": PROFILES_SCHEMA_VERSION,
+            "profiles": [
+                {"id": "chat", "label": "Chat / Messagerie", "keywords": ["discord"], "instruction": "Chat."},
+                {"id": "default", "label": "Général", "keywords": [], "instruction": "Général."},
+            ],
+        }
+        loaded = AppConfig.from_dict(deleted_by_user)
+        self.assertEqual([p.id for p in loaded.profiles], ["chat", "default"])
+
+    def test_render_system_prompt_includes_ai_prompt_rules(self) -> None:
+        cfg = AppConfig()
+        ai_prof = cfg.get_profile_by_id("ai_prompt")
+        rendered = render_system_prompt(
+            mode_cfg=cfg.reformulate_mode,
+            profile=ai_prof,
+            personal_dictionary=cfg.personal_dictionary,
+            app_name="chrome.exe",
+            url="https://chatgpt.com/c/abc",
+            include_window_title=False,
+        )
+        self.assertIn("ne réponds JAMAIS à la demande", rendered)
+        self.assertIn("aussi concis que possible", rendered)
+        self.assertIn("domaine=chatgpt.com", rendered)
 
 
 if __name__ == "__main__":
