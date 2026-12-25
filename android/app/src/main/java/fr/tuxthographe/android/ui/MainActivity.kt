@@ -140,6 +140,10 @@ class MainActivity : AppCompatActivity() {
                 UiHelpers.showToast(this, "Résultat copié !")
             }
         }
+        binding.switchHapticFeedback.setOnCheckedChangeListener { _, checked ->
+            val cfg = app.configRepo.loadConfig()
+            app.configRepo.saveConfig(cfg.copy(hapticFeedbackEnabled = checked))
+        }
         binding.switchBubbleDirectFast.setOnCheckedChangeListener { _, checked ->
             val cfg = app.configRepo.loadConfig()
             app.configRepo.saveConfig(cfg.copy(bubbleDirectTapFast = checked))
@@ -224,6 +228,7 @@ class MainActivity : AppCompatActivity() {
             binding.btnSandboxReform.isEnabled = true
             when (outcome) {
                 is RouteOutcome.Success -> {
+                    UiHelpers.performSuccessFeedback(this@MainActivity)
                     binding.tvSandboxMeta.visibility = View.VISIBLE
                     binding.tvSandboxMeta.setTextColor(getColor(R.color.tux_sky_400))
                     binding.tvSandboxOutput.visibility = View.VISIBLE
@@ -241,6 +246,7 @@ class MainActivity : AppCompatActivity() {
                     binding.tvSandboxMeta.text = outcome.reason
                 }
                 is RouteOutcome.Failure -> {
+                    UiHelpers.performErrorFeedback(this@MainActivity)
                     binding.tvSandboxMeta.visibility = View.VISIBLE
                     binding.tvSandboxMeta.setTextColor(getColor(R.color.tux_rose_400))
                     binding.tvSandboxMeta.text = "Erreur : ${outcome.userMessage}"
@@ -597,6 +603,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshAllUi() {
         val cfg = app.configRepo.loadConfig()
+        binding.switchHapticFeedback.isChecked = cfg.hapticFeedbackEnabled
         binding.switchBubbleDirectFast.isChecked = cfg.bubbleDirectTapFast
         binding.switchImeAutoReturn.isChecked = cfg.imeAutoReturnToPrevious
         binding.etLanManifestUrl.setText(cfg.lanUpdateManifestUrl)

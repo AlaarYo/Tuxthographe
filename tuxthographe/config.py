@@ -301,7 +301,7 @@ def default_reformulate_mode() -> ModeConfig:
         name="reformulate",
         label="Reformulation Soignée",
         hotkey="Ctrl+Alt+Space",
-        model="gemini-helium",
+        model="gemini-3.6-flash",
         power_level="low",
         temperature=0.45,
         system_prompt=DEFAULT_REFORMULATE_PROMPT,
@@ -448,6 +448,7 @@ class AppConfig:
     read_browser_url: bool = True
     on_window_left: str = "paste_on_return"
     send_window_title_to_ai: bool = True
+    auto_submit_ai_prompt: bool = True
     persist_history: bool = True
     request_timeout_fast_s: int = 12
     request_timeout_reformulate_s: int = 35
@@ -634,6 +635,7 @@ class AppConfig:
             read_browser_url=bool(data.get("read_browser_url", True)),
             on_window_left=on_left,
             send_window_title_to_ai=bool(data.get("send_window_title_to_ai", True)),
+            auto_submit_ai_prompt=bool(data.get("auto_submit_ai_prompt", True)),
             persist_history=bool(data.get("persist_history", True)),
             request_timeout_fast_s=max(10, int(data.get("request_timeout_fast_s", 12))),
             request_timeout_reformulate_s=max(10, int(data.get("request_timeout_reformulate_s", 35))),

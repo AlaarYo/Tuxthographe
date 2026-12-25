@@ -65,6 +65,7 @@ class ProcessTextFastActivity : AppCompatActivity() {
             when (val outcome = app.llmRouter.process(rawText, modeName = "fast", sourcePackage = sourcePkg, sourceAppLabel = sourceLabel)) {
                 is RouteOutcome.Success -> {
                     val corrected = outcome.result.text
+                    UiHelpers.performSuccessFeedback(this@ProcessTextFastActivity)
                     if (!isReadOnly) {
                         val resultIntent = Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, corrected)
                         setResult(RESULT_OK, resultIntent)
@@ -82,6 +83,7 @@ class ProcessTextFastActivity : AppCompatActivity() {
                     finish()
                 }
                 is RouteOutcome.Failure -> {
+                    UiHelpers.performErrorFeedback(this@ProcessTextFastActivity)
                     showError(outcome.userMessage)
                 }
             }

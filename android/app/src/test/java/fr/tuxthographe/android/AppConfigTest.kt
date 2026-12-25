@@ -14,6 +14,7 @@ class AppConfigTest {
             activeProvider = "claude",
             bubbleDirectTapFast = true,
             imeAutoReturnToPrevious = false,
+            hapticFeedbackEnabled = false,
             lanUpdateManifestUrl = "http://192.168.1.42:8765/manifest.json",
             personalDictionary = listOf("Tuxthographe", "Hyprland"),
         )
@@ -23,6 +24,7 @@ class AppConfigTest {
         assertEquals("claude", loaded.activeProvider)
         assertTrue(loaded.bubbleDirectTapFast)
         assertFalse(loaded.imeAutoReturnToPrevious)
+        assertFalse(loaded.hapticFeedbackEnabled)
         assertEquals("http://192.168.1.42:8765/manifest.json", loaded.lanUpdateManifestUrl)
         assertEquals(listOf("Tuxthographe", "Hyprland"), loaded.personalDictionary)
     }

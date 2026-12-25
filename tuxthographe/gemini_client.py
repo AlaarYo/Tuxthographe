@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections import OrderedDict
 from typing import Optional
 
 import requests
@@ -47,15 +48,22 @@ _EXCLUDED_MODEL_TOKENS = (
 
 GEMINI_REST_BASE = "https://generativelanguage.googleapis.com/v1beta"
 
+_COOLDOWN_QUOTA_S = 90.0
+_COOLDOWN_TRANSIENT_S = 45.0
+_FAST_CACHE_TTL_S = 180.0
+_FAST_CACHE_MAX_ENTRIES = 32
+
 
 def format_gemini_error(exc: Exception) -> str:
     """Traduit les erreurs API/réseau courantes en messages français clairs."""
     raw = str(exc or "").strip()
     low = raw.lower()
     if "429" in low or "resource_exhausted" in low or "quota" in low:
-        return "Quota Gemini atteint (429) — réessaie dans quelques secondes."
-    if "503" in low or "504" in low or "unavailable" in low:
-        return "Serveur Gemini surchargé (503/504) — réessaie ou change de modèle."
+        return "Quota Gemini atteint (429) — réessaie dans quelques secondes ou change de modèle."
+    if "504" in low or "deadline_exceeded" in low:
+        return "Délai dépassé côté Gemini (504 — modèle trop lent ou surchargé) — réessaie ou baisse la puissance."
+    if "503" in low or "unavailable" in low:
+        return "Serveur Gemini surchargé (503) — réessaie ou change de modèle."
     if "401" in low or "403" in low or "api_key_invalid" in low or "api key not valid" in low or "unauthenticated" in low:
         return "Clé API Gemini invalide ou refusée — vérifie-la dans Général & API."
     if "404" in low or "not found" in low:
@@ -68,22 +76,109 @@ def format_gemini_error(exc: Exception) -> str:
     return first_line
 
 
-def _is_transient_overload_error(exc: Exception) -> bool:
-    """Détecte une surcharge serveur / timeout temporaire justifiant une bascule de modèle."""
+def _is_quota_error(exc: Exception) -> bool:
     low = str(exc or "").lower()
-    return any(tok in low for tok in ("503", "504", "unavailable", "deadline", "timed out", "timeout"))
+    return any(tok in low for tok in ("429", "resource_exhausted", "quota"))
+
+
+def _is_timeout_error(exc: Exception) -> bool:
+    low = str(exc or "").lower()
+    return any(tok in low for tok in ("504", "deadline", "timed out", "timeout"))
+
+
+def _is_transient_overload_error(exc: Exception) -> bool:
+    """Détecte une surcharge serveur, un timeout ou un quota modèle justifiant une bascule."""
+    low = str(exc or "").lower()
+    return any(
+        tok in low
+        for tok in (
+            "503",
+            "504",
+            "unavailable",
+            "deadline",
+            "timed out",
+            "timeout",
+            "overloaded",
+            "500",
+            "internal",
+            "429",
+            "resource_exhausted",
+            "quota",
+        )
+    )
+
+
+def _is_model_not_found_error(exc: Exception) -> bool:
+    low = str(exc or "").lower()
+    return "404" in low or "not found" in low
+
+
+def _fallback_reason_label(exc: Exception) -> str:
+    if _is_model_not_found_error(exc):
+        return "modèle introuvable"
+    if _is_quota_error(exc):
+        return "quota"
+    if _is_timeout_error(exc):
+        return "délai dépassé"
+    return "surcharge"
+
+
+def _pick_fallback_models(primary_model: str, mode_name: str, max_fallbacks: int = 2) -> list[str]:
+    """Retourne une chaîne ordonnée de modèles de secours rapides et fiables."""
+    primary = (primary_model or "").strip().lower()
+    if mode_name == "reformulate":
+        candidates = (
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+        )
+    else:
+        candidates = (
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-flash-lite",
+            "gemini-3.6-flash",
+        )
+    selected: list[str] = []
+    for cand in candidates:
+        if cand.lower() == primary:
+            continue
+        selected.append(cand)
+        if len(selected) >= max_fallbacks:
+            break
+    return selected
 
 
 def _pick_fallback_model(primary_model: str, mode_name: str) -> str:
     """Choisit un modèle de secours rapide et fiable en cas de surcharge."""
-    primary = (primary_model or "").strip().lower()
-    if mode_name == "reformulate":
-        if primary != "gemini-4-helium":
-            return "gemini-4-helium"
-        return "gemini-helium"
-    if primary != "gemini-3.5-flash-lite":
-        return "gemini-3.5-flash-lite"
-    return "gemini-3.1-flash-lite"
+    models = _pick_fallback_models(primary_model, mode_name, max_fallbacks=1)
+    return models[0] if models else ""
+
+
+def _cap_fallback_power(power_level: str, fallback_model: str, mode_name: str) -> str:
+    """Plafonne le niveau de réflexion sur un modèle de secours pour éviter une nouvelle latence."""
+    lvl = (power_level or "minimal").strip().lower()
+    if mode_name != "reformulate" or "flash-lite" in (fallback_model or "").lower():
+        return "off" if lvl == "off" else "minimal"
+    if lvl in ("off", "minimal"):
+        return lvl
+    return "low"
+
+
+def _compute_primary_timeout(mode_cfg: ModeConfig, effective_timeout: float, has_fallback: bool) -> float:
+    if not has_fallback:
+        return effective_timeout
+    if mode_cfg.name == "reformulate":
+        lvl = (mode_cfg.power_level or "").strip().lower()
+        primary_cap = 25.0 if lvl in ("low", "medium", "high", "xhigh") else 18.0
+    else:
+        primary_cap = 12.0
+    return min(effective_timeout, primary_cap)
+
+
+def _compute_fallback_timeout(mode_cfg: ModeConfig, effective_timeout: float) -> float:
+    cap = 20.0 if mode_cfg.name == "reformulate" else 12.0
+    return min(effective_timeout, cap)
 
 
 def build_thinking_config(model_name: str, power_level: str):
@@ -170,6 +265,18 @@ class GeminiEngine:
         self._api_key = (api_key or "").strip()
         self._client = None
         self._session: Optional[requests.Session] = None
+        self._not_found_models: set[str] = set()
+        self._no_thinking_models: set[str] = set()
+        self._model_cooldowns: dict[str, tuple[float, str]] = {}
+        self._fast_cache: OrderedDict[tuple[str, str, str, str], tuple[float, str, str]] = OrderedDict()
+
+    def clear_caches(self) -> None:
+        """Réinitialise la mémoire de santé des modèles et le cache local rapide."""
+        with self._lock:
+            self._not_found_models.clear()
+            self._no_thinking_models.clear()
+            self._model_cooldowns.clear()
+            self._fast_cache.clear()
 
     def set_api_key(self, api_key: str) -> None:
         clean = (api_key or "").strip()
@@ -177,6 +284,136 @@ class GeminiEngine:
             if clean != self._api_key:
                 self._api_key = clean
                 self._client = None
+                self._not_found_models.clear()
+                self._no_thinking_models.clear()
+                self._model_cooldowns.clear()
+                self._fast_cache.clear()
+
+    def _should_include_thinking(self, model_name: str) -> bool:
+        low = (model_name or "").strip().lower()
+        with self._lock:
+            return low not in self._no_thinking_models
+
+    def _mark_no_thinking(self, model_name: str) -> None:
+        low = (model_name or "").strip().lower()
+        if not low:
+            return
+        with self._lock:
+            self._no_thinking_models.add(low)
+
+    def _mark_model_not_found(self, model_name: str) -> None:
+        low = (model_name or "").strip().lower()
+        if not low:
+            return
+        with self._lock:
+            self._not_found_models.add(low)
+            self._model_cooldowns.pop(low, None)
+
+    def _mark_model_cooldown(self, model_name: str, exc: Exception) -> None:
+        low = (model_name or "").strip().lower()
+        if not low:
+            return
+        ttl = _COOLDOWN_QUOTA_S if _is_quota_error(exc) else _COOLDOWN_TRANSIENT_S
+        reason = _fallback_reason_label(exc)
+        with self._lock:
+            self._model_cooldowns[low] = (time.monotonic() + ttl, reason)
+
+    def _clear_model_cooldown(self, model_name: str) -> None:
+        low = (model_name or "").strip().lower()
+        if not low:
+            return
+        with self._lock:
+            self._model_cooldowns.pop(low, None)
+
+    def _get_model_skip_reason(self, model_name: str, now: float) -> Optional[str]:
+        """À appeler en détenant self._lock."""
+        low = (model_name or "").strip().lower()
+        if not low:
+            return None
+        if low in self._not_found_models:
+            return "modèle introuvable"
+        entry = self._model_cooldowns.get(low)
+        if entry is None:
+            return None
+        expires, reason = entry
+        if now < expires:
+            return reason
+        self._model_cooldowns.pop(low, None)
+        return None
+
+    def _plan_attempt_order(self, primary_model: str, fallback_models: list[str]) -> tuple[str, list[str], str]:
+        with self._lock:
+            now = time.monotonic()
+            healthy_fallbacks = [m for m in fallback_models if self._get_model_skip_reason(m, now) is None]
+            non_404_fallbacks = [m for m in fallback_models if m.strip().lower() not in self._not_found_models]
+            primary_reason = self._get_model_skip_reason(primary_model, now)
+            if primary_reason is not None and healthy_fallbacks:
+                chosen = healthy_fallbacks[0]
+                direct_note = f"Routage direct vers {chosen} ({primary_reason} récente sur {primary_model})"
+                return (chosen, healthy_fallbacks[1:], direct_note)
+            if healthy_fallbacks:
+                ordered_fallbacks = healthy_fallbacks
+            elif non_404_fallbacks:
+                ordered_fallbacks = non_404_fallbacks
+            else:
+                ordered_fallbacks = list(fallback_models)
+            return (primary_model, ordered_fallbacks, "")
+
+    @staticmethod
+    def _fast_cache_key(
+        mode_cfg: ModeConfig,
+        system_prompt: str,
+        cleaned_input: str,
+    ) -> Optional[tuple[str, str, str, str]]:
+        if mode_cfg.name != "fast" or float(mode_cfg.temperature) > 0.2:
+            return None
+        return (
+            (mode_cfg.model or "").strip().lower(),
+            (mode_cfg.power_level or "").strip().lower(),
+            system_prompt,
+            cleaned_input,
+        )
+
+    def _lookup_fast_cache(
+        self,
+        mode_cfg: ModeConfig,
+        system_prompt: str,
+        cleaned_input: str,
+    ) -> Optional[tuple[str, str]]:
+        key = self._fast_cache_key(mode_cfg, system_prompt, cleaned_input)
+        if key is None:
+            return None
+        now = time.monotonic()
+        with self._lock:
+            entry = self._fast_cache.get(key)
+            if entry is None:
+                return None
+            expires, used_model, core_text = entry
+            if now < expires:
+                self._fast_cache.move_to_end(key)
+                return (used_model, core_text)
+            self._fast_cache.pop(key, None)
+            return None
+
+    def _store_fast_cache(
+        self,
+        mode_cfg: ModeConfig,
+        system_prompt: str,
+        cleaned_input: str,
+        used_model: str,
+        core_text: str,
+    ) -> None:
+        if not core_text.strip():
+            return
+        key = self._fast_cache_key(mode_cfg, system_prompt, cleaned_input)
+        if key is None:
+            return
+        expires = time.monotonic() + _FAST_CACHE_TTL_S
+        with self._lock:
+            self._fast_cache[key] = (expires, used_model, core_text)
+            self._fast_cache.move_to_end(key)
+            while len(self._fast_cache) > _FAST_CACHE_MAX_ENTRIES:
+                self._fast_cache.popitem(last=False)
 
     def _get_session(self) -> requests.Session:
         with self._lock:
@@ -208,15 +445,101 @@ class GeminiEngine:
         )
         # Gemini API rejette tout deadline manuel < 10s (400 INVALID_ARGUMENT).
         timeout_ms = max(10_000, int(timeout_s * 1000))
+        max_out = max(64, int(mode_cfg.max_output_tokens))
+        if thinking_cfg is not None and (mode_cfg.power_level or "").strip().lower() in ("low", "medium", "high", "xhigh"):
+            max_out = max(2048, max_out)
         kwargs: dict[str, object] = {
             "system_instruction": system_prompt,
             "temperature": max(0.0, min(2.0, float(mode_cfg.temperature))),
-            "max_output_tokens": max(64, int(mode_cfg.max_output_tokens)),
+            "max_output_tokens": max_out,
             "http_options": types.HttpOptions(timeout=timeout_ms),
         }
         if thinking_cfg is not None:
             kwargs["thinking_config"] = thinking_cfg
         return types.GenerateContentConfig(**kwargs)
+
+    def _generate_sdk_once(
+        self,
+        client,
+        mode_cfg: ModeConfig,
+        system_prompt: str,
+        wrapped_contents: str,
+        timeout_s: float,
+    ) -> tuple[object, str]:
+        include_thinking = self._should_include_thinking(mode_cfg.model)
+        gen_cfg = self._build_config(
+            mode_cfg,
+            system_prompt,
+            include_thinking=include_thinking,
+            timeout_s=timeout_s,
+        )
+        try:
+            response = client.models.generate_content(
+                model=mode_cfg.model,
+                contents=wrapped_contents,
+                config=gen_cfg,
+            )
+            return (response, "")
+        except Exception as exc:
+            if gen_cfg.thinking_config is not None and _is_thinking_config_error(exc):
+                self._mark_no_thinking(mode_cfg.model)
+                gen_cfg_fallback = self._build_config(
+                    mode_cfg,
+                    system_prompt,
+                    include_thinking=False,
+                    timeout_s=timeout_s,
+                )
+                response = client.models.generate_content(
+                    model=mode_cfg.model,
+                    contents=wrapped_contents,
+                    config=gen_cfg_fallback,
+                )
+                return (response, "Paramètre de réflexion ignoré (non supporté par ce modèle).")
+            raise
+
+    def _post_rest_once(
+        self,
+        session: requests.Session,
+        api_key: str,
+        mode_cfg: ModeConfig,
+        system_prompt: str,
+        wrapped_contents: str,
+        timeout_s: float,
+    ) -> tuple[dict, str]:
+        model_name = (mode_cfg.model or "").strip()
+        effective_timeout = max(10.0, float(timeout_s))
+        url = f"{GEMINI_REST_BASE}/models/{model_name}:generateContent"
+
+        def _make_payload(include_thinking: bool) -> dict[str, object]:
+            tcfg = _build_rest_thinking_config(model_name, mode_cfg.power_level) if include_thinking else None
+            max_out = max(64, int(mode_cfg.max_output_tokens))
+            if tcfg is not None and (mode_cfg.power_level or "").strip().lower() in ("low", "medium", "high", "xhigh"):
+                max_out = max(2048, max_out)
+            gen_cfg: dict[str, object] = {
+                "temperature": max(0.0, min(2.0, float(mode_cfg.temperature))),
+                "maxOutputTokens": max_out,
+            }
+            if tcfg is not None:
+                gen_cfg["thinkingConfig"] = tcfg
+            return {
+                "systemInstruction": {"parts": [{"text": system_prompt}]},
+                "contents": [{"role": "user", "parts": [{"text": wrapped_contents}]}],
+                "generationConfig": gen_cfg,
+            }
+
+        headers = {"x-goog-api-key": api_key, "content-type": "application/json"}
+        thinking_note = ""
+        include_thinking = self._should_include_thinking(model_name)
+        payload = _make_payload(include_thinking)
+        resp = session.post(url, headers=headers, json=payload, timeout=effective_timeout)
+        has_thinking = "thinkingConfig" in payload.get("generationConfig", {})  # type: ignore[operator]
+        if resp.status_code == 400 and has_thinking and _is_thinking_config_error(Exception(resp.text)):
+            self._mark_no_thinking(model_name)
+            thinking_note = "Paramètre de réflexion ignoré (non supporté par ce modèle)."
+            resp = session.post(url, headers=headers, json=_make_payload(False), timeout=effective_timeout)
+        if resp.status_code >= 400:
+            raise RuntimeError(f"{resp.status_code} {resp.text[:240]}")
+        return (resp.json(), thinking_note)
 
     def _process_text_rest(
         self,
@@ -233,47 +556,103 @@ class GeminiEngine:
 
         model_name = (mode_cfg.model or "").strip()
         cleaned_input = text.strip()
-        wrapped_contents = f"<texte>\n{cleaned_input}\n</texte>"
-        effective_timeout = max(10.0, float(timeout_s))
-        url = f"{GEMINI_REST_BASE}/models/{model_name}:generateContent"
+        cached = self._lookup_fast_cache(mode_cfg, system_prompt, cleaned_input)
+        if cached is not None:
+            cached_model, cached_core = cached
+            return CorrectionResult(
+                text=preserve_surrounding_whitespace(text, cached_core),
+                model=cached_model,
+                latency_ms=0,
+                input_tokens=0,
+                output_tokens=0,
+                thought_tokens=0,
+                final_system_prompt=system_prompt,
+                fallback_note="Cache local (0 jeton)",
+                provider="gemini",
+                raw_output=cached_core,
+            )
 
-        def _make_payload(include_thinking: bool) -> dict[str, object]:
-            gen_cfg: dict[str, object] = {
-                "temperature": max(0.0, min(2.0, float(mode_cfg.temperature))),
-                "maxOutputTokens": max(64, int(mode_cfg.max_output_tokens)),
-            }
-            if include_thinking:
-                tcfg = _build_rest_thinking_config(model_name, mode_cfg.power_level)
-                if tcfg is not None:
-                    gen_cfg["thinkingConfig"] = tcfg
-            return {
-                "systemInstruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"role": "user", "parts": [{"text": wrapped_contents}]}],
-                "generationConfig": gen_cfg,
-            }
+        wrapped_contents = f"<texte>\n{cleaned_input}\n</texte>"
+        fallback_models = _pick_fallback_models(model_name, mode_cfg.name)
+        first_model, remaining_fallbacks, direct_note = self._plan_attempt_order(model_name, fallback_models)
+        if direct_note:
+            first_cfg = ModeConfig(
+                name=mode_cfg.name,
+                label=mode_cfg.label,
+                hotkey=mode_cfg.hotkey,
+                model=first_model,
+                power_level=_cap_fallback_power(mode_cfg.power_level, first_model, mode_cfg.name),
+                temperature=mode_cfg.temperature,
+                system_prompt=mode_cfg.system_prompt,
+                max_output_tokens=mode_cfg.max_output_tokens,
+                provider=mode_cfg.provider,
+            )
+            first_timeout = _compute_fallback_timeout(mode_cfg, float(timeout_s))
+        else:
+            first_cfg = mode_cfg
+            first_timeout = _compute_primary_timeout(mode_cfg, float(timeout_s), bool(remaining_fallbacks))
+
+        used_model = first_model
+        fallback_note = ""
 
         session = self._get_session()
         start = time.monotonic()
-        fallback_note = ""
-        resp = session.post(
-            url,
-            headers={"x-goog-api-key": api_key, "content-type": "application/json"},
-            json=_make_payload(True),
-            timeout=effective_timeout,
-        )
-        if resp.status_code == 400 and "thinking" in resp.text.lower():
-            fallback_note = "Paramètre de réflexion ignoré (non supporté par ce modèle)."
-            resp = session.post(
-                url,
-                headers={"x-goog-api-key": api_key, "content-type": "application/json"},
-                json=_make_payload(False),
-                timeout=effective_timeout,
+        data: Optional[dict] = None
+        try:
+            data, thinking_note = self._post_rest_once(
+                session, api_key, first_cfg, system_prompt, wrapped_contents, first_timeout
             )
-        if resp.status_code >= 400:
-            raise RuntimeError(f"{resp.status_code} {resp.text[:240]}")
+            if direct_note:
+                fallback_note = f"{direct_note} — {thinking_note}" if thinking_note else direct_note
+            else:
+                fallback_note = thinking_note
+        except Exception as exc:
+            is_not_found = _is_model_not_found_error(exc)
+            is_transient = _is_transient_overload_error(exc)
+            if is_not_found:
+                self._mark_model_not_found(first_model)
+            elif is_transient:
+                self._mark_model_cooldown(first_model, exc)
+            if not remaining_fallbacks or not (is_transient or is_not_found):
+                raise
+            primary_reason = _fallback_reason_label(exc)
+            last_exc: Exception = exc
+            fb_timeout = _compute_fallback_timeout(mode_cfg, float(timeout_s))
+            for fb_model in remaining_fallbacks:
+                fb_mode_cfg = ModeConfig(
+                    name=mode_cfg.name,
+                    label=mode_cfg.label,
+                    hotkey=mode_cfg.hotkey,
+                    model=fb_model,
+                    power_level=_cap_fallback_power(mode_cfg.power_level, fb_model, mode_cfg.name),
+                    temperature=mode_cfg.temperature,
+                    system_prompt=mode_cfg.system_prompt,
+                    max_output_tokens=mode_cfg.max_output_tokens,
+                    provider=mode_cfg.provider,
+                )
+                try:
+                    data, thinking_note = self._post_rest_once(
+                        session, api_key, fb_mode_cfg, system_prompt, wrapped_contents, fb_timeout
+                    )
+                    used_model = fb_model
+                    fallback_note = f"Bascule auto vers {fb_model} ({primary_reason} {first_model})"
+                    if thinking_note:
+                        fallback_note = f"{fallback_note} — {thinking_note}"
+                    break
+                except Exception as fb_exc:
+                    if _is_model_not_found_error(fb_exc):
+                        self._mark_model_not_found(fb_model)
+                        last_exc = fb_exc
+                        continue
+                    if _is_transient_overload_error(fb_exc):
+                        self._mark_model_cooldown(fb_model, fb_exc)
+                        last_exc = fb_exc
+                        continue
+                    raise
+            if data is None:
+                raise last_exc
 
         latency_ms = int((time.monotonic() - start) * 1000)
-        data = resp.json()
         candidates = data.get("candidates") or []
         parts = (((candidates[0] if candidates else {}) or {}).get("content") or {}).get("parts") or []
         raw_output = "".join(str(p.get("text", "")) for p in parts if isinstance(p, dict))
@@ -281,10 +660,12 @@ class GeminiEngine:
             raise RuntimeError("Réponse vide renvoyée par Gemini.")
 
         final_text = finalize_llm_output(text, raw_output)
+        self._clear_model_cooldown(used_model)
+        self._store_fast_cache(mode_cfg, system_prompt, cleaned_input, used_model, final_text.strip())
         usage = data.get("usageMetadata") or {}
         return CorrectionResult(
             text=final_text,
-            model=model_name,
+            model=used_model,
             latency_ms=latency_ms,
             input_tokens=int(usage.get("promptTokenCount", 0) or 0),
             output_tokens=int(usage.get("candidatesTokenCount", 0) or 0),
@@ -317,78 +698,103 @@ class GeminiEngine:
         if not _HAS_GENAI_SDK and self._client is None:
             return self._process_text_rest(text, mode_cfg, system_prompt, effective_timeout)
 
+        cleaned_input = text.strip()
+        cached = self._lookup_fast_cache(mode_cfg, system_prompt, cleaned_input)
+        if cached is not None:
+            cached_model, cached_core = cached
+            return CorrectionResult(
+                text=preserve_surrounding_whitespace(text, cached_core),
+                model=cached_model,
+                latency_ms=0,
+                input_tokens=0,
+                output_tokens=0,
+                thought_tokens=0,
+                final_system_prompt=system_prompt,
+                fallback_note="Cache local (0 jeton)",
+                provider="gemini",
+                raw_output=cached_core,
+            )
+
         client = self._get_client() if self._client is None else self._client
-        fallback_model = _pick_fallback_model(model_name, mode_cfg.name)
-        is_deep_reformulate = (
-            mode_cfg.name == "reformulate"
-            and (mode_cfg.power_level or "").lower() in ("medium", "high", "xhigh")
-        )
-        primary_cap = 25.0 if is_deep_reformulate else 12.0
-        primary_timeout = min(effective_timeout, primary_cap) if fallback_model else effective_timeout
-        used_model = model_name
+        fallback_models = _pick_fallback_models(model_name, mode_cfg.name)
+        first_model, remaining_fallbacks, direct_note = self._plan_attempt_order(model_name, fallback_models)
+        if direct_note:
+            first_cfg = ModeConfig(
+                name=mode_cfg.name,
+                label=mode_cfg.label,
+                hotkey=mode_cfg.hotkey,
+                model=first_model,
+                power_level=_cap_fallback_power(mode_cfg.power_level, first_model, mode_cfg.name),
+                temperature=mode_cfg.temperature,
+                system_prompt=mode_cfg.system_prompt,
+                max_output_tokens=mode_cfg.max_output_tokens,
+                provider=mode_cfg.provider,
+            )
+            first_timeout = _compute_fallback_timeout(mode_cfg, effective_timeout)
+        else:
+            first_cfg = mode_cfg
+            first_timeout = _compute_primary_timeout(mode_cfg, effective_timeout, bool(remaining_fallbacks))
+
+        used_model = first_model
 
         start = time.monotonic()
         fallback_note = ""
-        cleaned_input = text.strip()
         wrapped_contents = f"<texte>\n{cleaned_input}\n</texte>"
 
-        gen_cfg = self._build_config(
-            mode_cfg,
-            system_prompt,
-            include_thinking=True,
-            timeout_s=primary_timeout,
-        )
+        response = None
         try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=wrapped_contents,
-                config=gen_cfg,
+            response, thinking_note = self._generate_sdk_once(
+                client, first_cfg, system_prompt, wrapped_contents, first_timeout
             )
+            if direct_note:
+                fallback_note = f"{direct_note} — {thinking_note}" if thinking_note else direct_note
+            else:
+                fallback_note = thinking_note
         except Exception as exc:
-            if gen_cfg.thinking_config is not None and _is_thinking_config_error(exc):
-                fallback_note = "Paramètre de réflexion ignoré (non supporté par ce modèle)."
-                gen_cfg_fallback = self._build_config(
-                    mode_cfg,
-                    system_prompt,
-                    include_thinking=False,
-                    timeout_s=primary_timeout,
-                )
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=wrapped_contents,
-                    config=gen_cfg_fallback,
-                )
-            elif fallback_model and _is_transient_overload_error(exc):
-                fb_power = (
-                    "high"
-                    if (mode_cfg.name == "reformulate" and "helium" in fallback_model.lower())
-                    else mode_cfg.power_level
-                )
+            is_not_found = _is_model_not_found_error(exc)
+            is_transient = _is_transient_overload_error(exc)
+            if is_not_found:
+                self._mark_model_not_found(first_model)
+            elif is_transient:
+                self._mark_model_cooldown(first_model, exc)
+            if not remaining_fallbacks or not (is_transient or is_not_found):
+                raise
+            primary_reason = _fallback_reason_label(exc)
+            last_exc: Exception = exc
+            fb_timeout = _compute_fallback_timeout(mode_cfg, effective_timeout)
+            for fb_model in remaining_fallbacks:
                 fb_mode_cfg = ModeConfig(
                     name=mode_cfg.name,
                     label=mode_cfg.label,
                     hotkey=mode_cfg.hotkey,
-                    model=fallback_model,
-                    power_level=fb_power,
+                    model=fb_model,
+                    power_level=_cap_fallback_power(mode_cfg.power_level, fb_model, mode_cfg.name),
                     temperature=mode_cfg.temperature,
                     system_prompt=mode_cfg.system_prompt,
                     max_output_tokens=mode_cfg.max_output_tokens,
+                    provider=mode_cfg.provider,
                 )
-                fb_gen_cfg = self._build_config(
-                    fb_mode_cfg,
-                    system_prompt,
-                    include_thinking=True,
-                    timeout_s=effective_timeout,
-                )
-                response = client.models.generate_content(
-                    model=fallback_model,
-                    contents=wrapped_contents,
-                    config=fb_gen_cfg,
-                )
-                used_model = fallback_model
-                fallback_note = f"Bascule auto vers {fallback_model} (surcharge {model_name})"
-            else:
-                raise
+                try:
+                    response, thinking_note = self._generate_sdk_once(
+                        client, fb_mode_cfg, system_prompt, wrapped_contents, fb_timeout
+                    )
+                    used_model = fb_model
+                    fallback_note = f"Bascule auto vers {fb_model} ({primary_reason} {first_model})"
+                    if thinking_note:
+                        fallback_note = f"{fallback_note} — {thinking_note}"
+                    break
+                except Exception as fb_exc:
+                    if _is_model_not_found_error(fb_exc):
+                        self._mark_model_not_found(fb_model)
+                        last_exc = fb_exc
+                        continue
+                    if _is_transient_overload_error(fb_exc):
+                        self._mark_model_cooldown(fb_model, fb_exc)
+                        last_exc = fb_exc
+                        continue
+                    raise
+            if response is None:
+                raise last_exc
 
         latency_ms = int((time.monotonic() - start) * 1000)
 
@@ -397,6 +803,8 @@ class GeminiEngine:
             raise RuntimeError("Réponse vide renvoyée par Gemini.")
 
         final_text = finalize_llm_output(text, raw_output)
+        self._clear_model_cooldown(used_model)
+        self._store_fast_cache(mode_cfg, system_prompt, cleaned_input, used_model, final_text.strip())
 
         usage = getattr(response, "usage_metadata", None)
         in_tok = int(getattr(usage, "prompt_token_count", 0) or 0) if usage else 0

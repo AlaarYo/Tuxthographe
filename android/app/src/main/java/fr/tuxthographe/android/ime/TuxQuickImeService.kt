@@ -9,6 +9,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
+import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -20,24 +21,29 @@ import fr.tuxthographe.android.llm.RouteOutcome
 import fr.tuxthographe.android.ui.UiHelpers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Bonus optionnel (désactivé par défaut) : mini-clavier compagnon sans lettres.
- * Permet de corriger/reformuler puis de revenir automatiquement à Gboard via `switchToPreviousInputMethod()`.
+ * Mode principal #1 : Mini-barre clavier compagnon (sans lettres).
+ * Fonctionne dans 100 % des applications (WhatsApp, Discord, Google Keep, Gmail…)
+ * et revient automatiquement à Gboard via `switchToPreviousInputMethod()`.
  */
 class TuxQuickImeService : InputMethodService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var activeJob: Job? = null
     private var tvStatus: TextView? = null
+    private var pbBusy: ProgressBar? = null
     private var tvProfileBadge: TextView? = null
     private var btnFast: Button? = null
     private var btnReform: Button? = null
     private var btnUndo: Button? = null
     private var currentPackage = ""
+    private var currentAppLabel = ""
     private var selectedProfileId = "default"
     private var isBusy = false
 
@@ -58,6 +64,7 @@ class TuxQuickImeService : InputMethodService() {
             insets
         }
         tvStatus = view.findViewById(R.id.tvImeStatus)
+        pbBusy = view.findViewById(R.id.pbImeBusy)
         tvProfileBadge = view.findViewById(R.id.tvImeProfileBadge)
         btnFast = view.findViewById(R.id.btnImeFast)
         btnReform = view.findViewById(R.id.btnImeReformulate)
@@ -85,18 +92,36 @@ class TuxQuickImeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         currentPackage = info?.packageName.orEmpty()
+        currentAppLabel = UiHelpers.resolveAppLabel(this, currentPackage)
         val app = application as TuxApplication
         val cfg = app.configRepo.loadConfig()
-        val ctx = ContextResolver.buildContext(currentPackage, "", cfg.profiles)
+        val ctx = ContextResolver.buildContext(currentPackage, currentAppLabel, cfg.profiles)
         selectedProfileId = ctx.profileId
         tvProfileBadge?.text = ctx.profileLabel
         val (text, isSelection) = readTextAndSelection()
+        tvStatus?.setTextColor(getColor(R.color.tux_text_primary))
         tvStatus?.text = when {
             text.isBlank() -> "Champ vide"
             isSelection -> "Sélection (${text.length} car.)"
             else -> "Champ complet (${text.length} car.)"
         }
         btnUndo?.isEnabled = UndoStore.peekForPackage(currentPackage) != null
+    }
+
+    override fun onFinishInputView(finishingInput: Boolean) {
+        cancelActiveRequest()
+        super.onFinishInputView(finishingInput)
+    }
+
+    private fun cancelActiveRequest() {
+        activeJob?.cancel()
+        activeJob = null
+        if (isBusy) {
+            isBusy = false
+            pbBusy?.visibility = View.GONE
+            btnFast?.isEnabled = true
+            btnReform?.isEnabled = true
+        }
     }
 
     private fun readTextAndSelection(): Pair<String, Boolean> {
@@ -145,37 +170,56 @@ class TuxQuickImeService : InputMethodService() {
             tvStatus?.text = "Champ vide"
             return
         }
+        val requestPkg = currentPackage
+        val requestLabel = currentAppLabel
         isBusy = true
+        pbBusy?.visibility = View.VISIBLE
         btnFast?.isEnabled = false
         btnReform?.isEnabled = false
+        tvStatus?.setTextColor(getColor(R.color.tux_amber_400))
         tvStatus?.text = if (modeName == "reformulate") "Reformulation…" else "Correction…"
 
         val app = application as TuxApplication
         val cfg = app.configRepo.loadConfig()
-        scope.launch {
+        activeJob = scope.launch {
             val outcome = app.llmRouter.process(
                 text = text,
                 modeName = modeName,
-                sourcePackage = currentPackage,
+                sourcePackage = requestPkg,
+                sourceAppLabel = requestLabel,
                 overrideProfileId = selectedProfileId,
             )
             isBusy = false
+            pbBusy?.visibility = View.GONE
             btnFast?.isEnabled = true
             btnReform?.isEnabled = true
+            if (currentPackage != requestPkg) {
+                return@launch
+            }
             when (outcome) {
                 is RouteOutcome.Success -> {
                     replaceText(outcome.result.text, isSelection)
+                    if (requestPkg.isNotBlank() && outcome.result.text != text) {
+                        UndoStore.save(requestPkg, text, outcome.result.text, selectionOnly = isSelection)
+                    }
+                    UiHelpers.performSuccessFeedback(this@TuxQuickImeService)
+                    tvStatus?.setTextColor(getColor(R.color.tux_emerald_400))
                     tvStatus?.text = "✓ ${outcome.result.latencyMs} ms"
                     btnUndo?.isEnabled = true
                     if (cfg.imeAutoReturnToPrevious) {
                         delay(150)
-                        returnToPreviousKeyboard()
+                        if (currentPackage == requestPkg) {
+                            returnToPreviousKeyboard()
+                        }
                     }
                 }
                 is RouteOutcome.Skipped -> {
+                    tvStatus?.setTextColor(getColor(R.color.tux_text_secondary))
                     tvStatus?.text = outcome.reason
                 }
                 is RouteOutcome.Failure -> {
+                    UiHelpers.performErrorFeedback(this@TuxQuickImeService)
+                    tvStatus?.setTextColor(getColor(R.color.tux_rose_400))
                     tvStatus?.text = outcome.userMessage.take(48)
                     UiHelpers.showToast(this@TuxQuickImeService, outcome.userMessage, longDuration = true)
                 }
@@ -185,7 +229,27 @@ class TuxQuickImeService : InputMethodService() {
 
     private fun applyImeUndo() {
         val snap = UndoStore.consumeForPackage(currentPackage) ?: return
-        replaceText(snap.originalText, selectionOnly = false)
+        val ic = currentInputConnection ?: return
+        if (snap.selectionOnly) {
+            ic.beginBatchEdit()
+            try {
+                ic.finishComposingText()
+                val before = ic.getTextBeforeCursor(snap.correctedText.length, 0)?.toString().orEmpty()
+                if (before == snap.correctedText) {
+                    ic.deleteSurroundingText(snap.correctedText.length, 0)
+                    ic.commitText(snap.originalText, 1)
+                } else {
+                    UiHelpers.copyToClipboard(this, "Tuxthographe", snap.originalText)
+                    UiHelpers.showToast(this, "Original copié (texte modifié depuis)")
+                }
+            } finally {
+                ic.endBatchEdit()
+            }
+        } else {
+            replaceText(snap.originalText, selectionOnly = false)
+        }
+        UiHelpers.performSuccessFeedback(this)
+        tvStatus?.setTextColor(getColor(R.color.tux_text_primary))
         tvStatus?.text = "↩ Annulé"
         btnUndo?.isEnabled = false
     }
@@ -203,6 +267,7 @@ class TuxQuickImeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        cancelActiveRequest()
         scope.cancel()
         super.onDestroy()
     }

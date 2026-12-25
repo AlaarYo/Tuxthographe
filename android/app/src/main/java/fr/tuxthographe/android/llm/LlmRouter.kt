@@ -60,6 +60,7 @@ class LlmRouter(
         sourcePackage: String = "",
         sourceAppLabel: String = "",
         overrideProfileId: String? = null,
+        extraContextHint: String = "",
     ): RouteOutcome = withContext(Dispatchers.IO) {
         val skip = LlmCommon.shouldSkipText(text)
         if (skip.shouldSkip) {
@@ -95,7 +96,12 @@ class LlmRouter(
                 matchedKeyword = "manuel",
             )
         } else {
-            resolvedCtx = ContextResolver.buildContext(sourcePackage, sourceAppLabel, config.profiles)
+            resolvedCtx = ContextResolver.buildContext(
+                sourcePackage,
+                sourceAppLabel,
+                config.profiles,
+                extraHint = extraContextHint,
+            )
             profile = config.getProfileById(resolvedCtx.profileId)
         }
 

@@ -210,12 +210,12 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="18dp"
                     android:layout_marginBottom="8dp"
-                    android:text="Utiliser avec Gboard (sans changer de clavier)"
+                    android:text="Modes principaux (avec Gboard)"
                     android:textColor="@color/tux_text_primary"
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
-                <!-- Carte 1 : Menu Sélection -->
+                <!-- Carte 1 (recommandée) : Mini-barre clavier compagnon -->
                 <com.google.android.material.card.MaterialCardView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -223,42 +223,7 @@
                     app:cardBackgroundColor="@color/tux_slate_900"
                     app:cardCornerRadius="18dp"
                     app:strokeColor="@color/tux_emerald_400"
-                    app:strokeWidth="1dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="✅ Menu Sélection (prêt immédiatement)"
-                            android:textColor="@color/tux_emerald_400"
-                            android:textSize="14sp"
-                            android:textStyle="bold" />
-
-                        <TextView
-                            android:id="@+id/tvMenuSelectionDesc"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="Dans les apps compatibles (Chrome, WhatsApp, Messages, Gmail…), sélectionne du texte, touche ⋮ puis « Tux : Corriger » ou « Tux : Modes… ». Si une app masque le menu (ex. Google Keep), utilise Partager → Tuxthographe ou la Mini-barre clavier."
-                            android:textColor="@color/tux_text_secondary"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <!-- Carte 2 : Bulle flottante Tux -->
-                <com.google.android.material.card.MaterialCardView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="10dp"
-                    app:cardBackgroundColor="@color/tux_slate_900"
-                    app:cardCornerRadius="18dp"
-                    app:strokeColor="@color/tux_slate_700"
-                    app:strokeWidth="1dp">
+                    app:strokeWidth="1.5dp">
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -276,78 +241,8 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="🫧 Bulle flottante Tux (1 tap sur Gboard)"
-                                android:textColor="@color/tux_text_primary"
-                                android:textSize="14sp"
-                                android:textStyle="bold" />
-
-                            <TextView
-                                android:id="@+id/tvBubbleStatus"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:background="@drawable/bg_badge_pill"
-                                android:paddingHorizontal="8dp"
-                                android:paddingVertical="3dp"
-                                android:text="Désactivée"
-                                android:textColor="@color/tux_amber_400"
-                                android:textSize="11sp" />
-                        </LinearLayout>
-
-                        <TextView
-                            android:id="@+id/tvBubbleDescription"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="4dp"
-                            android:text="Corrige tout le champ de texte sans rien sélectionner, tout en gardant Gboard. Active l'option ci-dessous (facultatif)."
-                            android:textColor="@color/tux_text_secondary"
-                            android:textSize="12sp" />
-
-                        <com.google.android.material.materialswitch.MaterialSwitch
-                            android:id="@+id/switchBubbleDirectFast"
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:text="1 tap direct = correction rapide (sinon ouvre la mini-barre)"
-                            android:textColor="@color/tux_text_primary"
-                            android:textSize="12sp" />
-
-                        <com.google.android.material.button.MaterialButton
-                            android:id="@+id/btnConfigureBubble"
-                            style="@style/Widget.Material3.Button.TonalButton"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginTop="6dp"
-                            android:text="Activer / Guide Android 13–16" />
-                    </LinearLayout>
-                </com.google.android.material.card.MaterialCardView>
-
-                <!-- Carte 3 : Mini-clavier compagnon -->
-                <com.google.android.material.card.MaterialCardView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    app:cardBackgroundColor="@color/tux_slate_900"
-                    app:cardCornerRadius="18dp"
-                    app:strokeColor="@color/tux_slate_700"
-                    app:strokeWidth="1dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="vertical"
-                        android:padding="14dp">
-
-                        <LinearLayout
-                            android:layout_width="match_parent"
-                            android:layout_height="wrap_content"
-                            android:gravity="center_vertical"
-                            android:orientation="horizontal">
-
-                            <TextView
-                                android:layout_width="0dp"
-                                android:layout_height="wrap_content"
-                                android:layout_weight="1"
-                                android:text="⌨️ Mini-barre clavier (bonus optionnel)"
-                                android:textColor="@color/tux_text_primary"
+                                android:text="⌨️ Mini-barre clavier (recommandé)"
+                                android:textColor="@color/tux_emerald_400"
                                 android:textSize="14sp"
                                 android:textStyle="bold" />
 
@@ -367,7 +262,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="Depuis Gboard : appui long sur la barre d'espace → « Tuxthographe (Mini-barre) ». Revient automatiquement à Gboard après correction."
+                            android:text="Depuis Gboard : appuie sur 🌐 / ⌨️ en bas à droite → « Tuxthographe (Mini-barre) ». Fonctionne partout (WhatsApp, Discord, Keep, Gmail…) et revient automatiquement à Gboard."
                             android:textColor="@color/tux_text_secondary"
                             android:textSize="12sp" />
 
@@ -405,6 +300,131 @@
                                 android:layout_weight="1"
                                 android:text="Choisir clavier" />
                         </LinearLayout>
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <!-- Carte 2 : Bulle flottante Tux (Accessibilité) -->
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    app:cardBackgroundColor="@color/tux_slate_900"
+                    app:cardCornerRadius="18dp"
+                    app:strokeColor="@color/tux_amber_500"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="🫧 Bulle flottante Tux (Accessibilité)"
+                                android:textColor="@color/tux_text_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:id="@+id/tvBubbleStatus"
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:background="@drawable/bg_badge_pill"
+                                android:paddingHorizontal="8dp"
+                                android:paddingVertical="3dp"
+                                android:text="Désactivée"
+                                android:textColor="@color/tux_amber_400"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tvBubbleDescription"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Corrige tout le champ de texte sans rien sélectionner, tout en gardant Gboard. Fonctionne même dans Discord et Keep (édition USB)."
+                            android:textColor="@color/tux_text_secondary"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchBubbleDirectFast"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="1 tap = correction rapide · appui long = Corriger / Reformuler"
+                            android:textColor="@color/tux_text_primary"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnConfigureBubble"
+                            style="@style/Widget.Material3.Button.TonalButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="Activer / Guide Android 13–16" />
+                    </LinearLayout>
+                </com.google.android.material.card.MaterialCardView>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="8dp"
+                    android:text="Bonus &amp; préférences"
+                    android:textColor="@color/tux_text_secondary"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <!-- Carte 3 (bonus) : Menu Sélection & préférences -->
+                <com.google.android.material.card.MaterialCardView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    app:cardBackgroundColor="@color/tux_slate_900"
+                    app:cardCornerRadius="18dp"
+                    app:strokeColor="@color/tux_slate_700"
+                    app:strokeWidth="1dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:padding="14dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="✨ Menu Sélection &amp; Partager (bonus)"
+                            android:textColor="@color/tux_text_primary"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvMenuSelectionDesc"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="Dans les apps compatibles (Chrome, WhatsApp, Messages, Gmail…), sélectionne du texte, touche ⋮ puis « Tux : Corriger » ou « Tux : Modes… ». Tu peux aussi utiliser Partager → Tuxthographe."
+                            android:textColor="@color/tux_text_secondary"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.materialswitch.MaterialSwitch
+                            android:id="@+id/switchHapticFeedback"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:checked="true"
+                            android:text="Retour haptique (vibration) après correction"
+                            android:textColor="@color/tux_text_primary"
+                            android:textSize="12sp" />
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
             </LinearLayout>

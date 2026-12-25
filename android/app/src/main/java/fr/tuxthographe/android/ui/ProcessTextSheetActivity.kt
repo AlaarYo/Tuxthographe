@@ -109,6 +109,7 @@ class ProcessTextSheetActivity : AppCompatActivity() {
             val out = binding.etSheetResult.text?.toString().orEmpty()
             if (canReplaceInPlace && out.isNotEmpty()) {
                 setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_PROCESS_TEXT, out))
+                UiHelpers.performSuccessFeedback(this)
                 UiHelpers.showToast(this, "✓ Remplacé")
                 finish()
             } else if (out.isNotEmpty()) {
@@ -146,6 +147,7 @@ class ProcessTextSheetActivity : AppCompatActivity() {
             binding.btnModeReformulate.isEnabled = true
             when (outcome) {
                 is RouteOutcome.Success -> {
+                    UiHelpers.performSuccessFeedback(this@ProcessTextSheetActivity)
                     binding.tilSheetResult.visibility = View.VISIBLE
                     binding.etSheetResult.setText(outcome.result.text)
                     binding.layoutApplyActions.visibility = View.VISIBLE
@@ -161,6 +163,7 @@ class ProcessTextSheetActivity : AppCompatActivity() {
                     binding.tvSheetMeta.text = outcome.reason
                 }
                 is RouteOutcome.Failure -> {
+                    UiHelpers.performErrorFeedback(this@ProcessTextSheetActivity)
                     binding.tvSheetMeta.visibility = View.VISIBLE
                     binding.tvSheetMeta.text = "Erreur : ${outcome.userMessage}"
                 }

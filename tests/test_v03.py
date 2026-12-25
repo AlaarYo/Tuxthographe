@@ -560,6 +560,97 @@ class TestAIPromptProfile(unittest.TestCase):
         self.assertIn("aussi concis que possible", rendered)
         self.assertIn("domaine=chatgpt.com", rendered)
 
+    def test_auto_submit_ai_prompt_config_and_vk_return_constants(self) -> None:
+        self.assertEqual(win32_ops.VK_RETURN, 0x0D)
+        self.assertEqual(linux_ops.VK_RETURN, 0x0D)
+        cfg = AppConfig()
+        self.assertTrue(cfg.auto_submit_ai_prompt)
+        data = cfg.to_dict(encrypt_api_key=False)
+        self.assertTrue(data["auto_submit_ai_prompt"])
+        data["auto_submit_ai_prompt"] = False
+        self.assertFalse(AppConfig.from_dict(data).auto_submit_ai_prompt)
+        # Ancienne config sans le champ -> True par défaut
+        self.assertTrue(AppConfig.from_dict({}).auto_submit_ai_prompt)
+
+    def test_controller_auto_submits_only_on_reformulate_ai_prompt(self) -> None:
+        from tuxthographe.llm_common import CorrectionResult
+
+        def _run_case(
+            *,
+            auto_submit: bool,
+            mode_name: str,
+            exe_name: str,
+            url: str,
+            paste_ok: bool = True,
+        ) -> list[int]:
+            cfg = AppConfig(
+                api_key="AIzaFakeKey1234567890",
+                persist_history=False,
+                auto_submit_ai_prompt=auto_submit,
+            )
+            q: queue.Queue = queue.Queue()
+            sent_keys: list[int] = []
+            fake_ops = MagicMock()
+            fake_ops.VK_RIGHT = win32_ops.VK_RIGHT
+            fake_ops.VK_RETURN = win32_ops.VK_RETURN
+            fake_ops.get_active_window_info.return_value = (101, exe_name, "Test Window", url)
+            fake_ops.get_active_window_details.return_value = {
+                "hwnd": 101,
+                "pid": 99999,
+                "exe_name": exe_name,
+                "window_title": "Test Window",
+                "url": url,
+                "wm_class": "",
+            }
+            fake_ops.get_foreground_window.return_value = 101
+            fake_ops.get_window_title.return_value = "Test Window"
+            fake_ops.save_clipboard.return_value = None
+            fake_ops.get_clipboard_sequence.side_effect = [1, 2, 3, 4]
+            fake_ops.get_clipboard_text.return_value = "mon prompt brut"
+            fake_ops.wait_for_clipboard_change.return_value = True
+            fake_ops.send_ctrl_key.side_effect = lambda ch: paste_ok if ch == "V" else True
+            fake_ops.send_key.side_effect = lambda vk: (sent_keys.append(vk) or True)
+
+            fake_gemini = MagicMock()
+            fake_gemini.process_text.return_value = CorrectionResult(
+                text="Mon prompt amélioré.",
+                model="gemini-3.6-flash",
+                latency_ms=120,
+                provider="gemini",
+            )
+            ctrl = TuxthographeController(
+                config=cfg,
+                ui_queue=q,
+                gemini_engine=fake_gemini,
+                ops_module=fake_ops,
+                async_restore=False,
+            )
+            ctrl.handle_hotkey(mode_name)
+            return sent_keys
+
+        # Cas positif : reformulate + ai_prompt + auto_submit=True -> Entrée envoyée
+        self.assertEqual(
+            _run_case(auto_submit=True, mode_name="reformulate", exe_name="chrome.exe", url="https://chatgpt.com/c/1"),
+            [win32_ops.VK_RETURN],
+        )
+        # Cas négatifs : jamais Entrée
+        self.assertEqual(
+            _run_case(auto_submit=False, mode_name="reformulate", exe_name="chrome.exe", url="https://chatgpt.com/c/1"),
+            [],
+        )
+        self.assertEqual(
+            _run_case(auto_submit=True, mode_name="fast", exe_name="chrome.exe", url="https://chatgpt.com/c/1"),
+            [],
+        )
+        self.assertEqual(
+            _run_case(auto_submit=True, mode_name="reformulate", exe_name="Discord.exe", url=""),
+            [],
+        )
+        self.assertEqual(
+            _run_case(auto_submit=True, mode_name="reformulate", exe_name="chrome.exe", url="https://chatgpt.com/c/1", paste_ok=False),
+            [],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -531,6 +531,7 @@ class TelemetryManager:
             "read_browser_url": config.read_browser_url,
             "on_window_left": config.on_window_left,
             "send_window_title_to_ai": config.send_window_title_to_ai,
+            "auto_submit_ai_prompt": config.auto_submit_ai_prompt,
             "persist_history": config.persist_history,
             "show_toast": config.show_toast,
             "stored_api_keys_present": stored_keys,

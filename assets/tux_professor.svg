@@ -2,13 +2,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Tuxthographe — Tux Professeur">
   <title>Tuxthographe — Tux Professeur</title>
   <defs>
-    <radialGradient id="headSheen" cx="50%" cy="22%" r="45%">
+    <radialGradient id="headSheen" cx="50%" cy="18%" r="42%">
       <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.22"/>
       <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="bellyShade" cx="50%" cy="42%" r="58%">
       <stop offset="0%" stop-color="#FFFFFF"/>
-      <stop offset="78%" stop-color="#F8FAFC"/>
+      <stop offset="80%" stop-color="#F8FAFC"/>
       <stop offset="100%" stop-color="#CBD5E1"/>
     </radialGradient>
     <linearGradient id="amberGrad" x1="0%" y1="0%" x2="0%" y2="100%">
@@ -22,59 +22,59 @@
       <stop offset="100%" stop-color="#C2410C"/>
     </linearGradient>
     <radialGradient id="shadowGrad" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#0F172A" stop-opacity="0.22"/>
+      <stop offset="0%" stop-color="#0F172A" stop-opacity="0.20"/>
       <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
     </radialGradient>
   </defs>
 
   <!-- Ombre douce au sol -->
-  <ellipse cx="106" cy="230" rx="82" ry="13" fill="url(#shadowGrad)"/>
+  <ellipse cx="105" cy="234" rx="87" ry="12" fill="url(#shadowGrad)"/>
 
   <!-- Aile gauche -->
-  <path d="M 54 110 C 32 126 14 156 22 178 C 27 188 40 178 48 154 C 53 138 56 122 54 110 Z" fill="#0B0F19"/>
+  <path d="M 46 112 C 24 126 6 154 14 176 C 20 188 34 178 42 154 C 46 138 48 124 46 112 Z" fill="#0D121E"/>
 
   <!-- Silhouette continue du corps & tête -->
-  <path d="M 106 20 C 140 20 156 44 155 78 C 154 98 172 122 172 158 C 172 196 146 218 106 218 C 66 218 40 196 40 158 C 40 122 58 98 57 78 C 56 44 72 20 106 20 Z" fill="#0B0F19"/>
-  <path d="M 106 20 C 140 20 156 44 155 78 C 154 98 172 122 172 158 C 172 196 146 218 106 218 C 66 218 40 196 40 158 C 40 122 58 98 57 78 C 56 44 72 20 106 20 Z" fill="url(#headSheen)"/>
+  <path d="M 104 14 C 144 14 162 42 160 78 C 159 98 178 124 176 162 C 174 202 146 224 104 224 C 62 224 34 202 32 162 C 30 124 49 98 48 78 C 46 42 64 14 104 14 Z" fill="#0D121E"/>
+  <path d="M 104 14 C 144 14 162 42 160 78 C 159 98 178 124 176 162 C 174 202 146 224 104 224 C 62 224 34 202 32 162 C 30 124 49 98 48 78 C 46 42 64 14 104 14 Z" fill="url(#headSheen)"/>
 
-  <!-- Ventre blanc avec volume doux -->
-  <path d="M 106 98 C 138 98 155 126 155 160 C 155 192 134 210 106 210 C 78 210 57 192 57 160 C 57 126 74 98 106 98 Z" fill="url(#bellyShade)"/>
+  <!-- Ventre blanc -->
+  <path d="M 105 102 C 140 102 158 130 157 164 C 156 198 134 215 104 215 C 74 215 52 198 51 164 C 50 130 68 102 105 102 Z" fill="url(#bellyShade)"/>
 
   <!-- Pattes ambre-or -->
-  <path d="M 72 199 C 94 199 104 211 102 224 C 100 231 84 232 72 232 C 60 232 44 231 42 224 C 40 211 50 199 72 199 Z" fill="url(#amberGrad)"/>
-  <path d="M 140 199 C 162 199 172 211 170 224 C 168 231 152 232 140 232 C 128 232 112 231 110 224 C 118 211 118 199 140 199 Z" fill="url(#amberGrad)"/>
+  <path d="M 68 203 C 92 203 103 216 101 230 C 99 238 81 239 68 239 C 55 239 37 238 35 230 C 33 216 44 203 68 203 Z" fill="url(#amberGrad)"/>
+  <path d="M 140 203 C 164 203 175 216 173 230 C 171 238 153 239 140 239 C 127 239 109 238 107 230 C 105 216 116 203 140 203 Z" fill="url(#amberGrad)"/>
 
-  <!-- Baguette de professeur (bois effilé, pointant vers un tableau imaginaire) -->
-  <polygon points="174,148 181,152 195,125 188,121" fill="#3A1C0C"/>
-  <polygon points="188,121 195,125 235,48 231,46" fill="#A85212"/>
-  <polygon points="189,121 191,122 232,47 231,46" fill="#D97706"/>
-  <polygon points="231,46 235,48 238,41 235,39" fill="#F1F5F9"/>
+  <!-- Baguette de professeur (bois effilé, bien lisible en petit) -->
+  <polygon points="178,152 187,157 202,126 193,121" fill="#42200C"/>
+  <polygon points="193,121 202,126 244,42 238,39" fill="#B45309"/>
+  <polygon points="194,121 197,123 240,40 238,39" fill="#F59E0B"/>
+  <polygon points="238,39 244,42 248,33 243,30" fill="#F8FAFC"/>
 
   <!-- Aile droite tendue tenant la baguette -->
-  <path d="M 156 112 C 176 108 198 112 202 123 C 205 133 192 141 162 144 C 156 132 154 122 156 112 Z" fill="#0B0F19"/>
+  <path d="M 158 114 C 182 106 206 110 210 123 C 213 135 198 144 166 146 C 160 134 156 124 158 114 Z" fill="#0D121E"/>
 
-  <!-- Yeux expressifs façon Tux classique -->
-  <ellipse cx="89.5" cy="65.5" rx="14.5" ry="16.5" fill="#FFFFFF"/>
-  <ellipse cx="123" cy="66.5" rx="14" ry="15.5" fill="#FFFFFF"/>
-  <ellipse cx="95.5" cy="70.5" rx="5.5" ry="7.5" fill="#0A0E16"/>
-  <ellipse cx="124" cy="71" rx="5" ry="7" fill="#0A0E16"/>
-  <circle cx="94.5" cy="67.5" r="2" fill="#FFFFFF"/>
-  <circle cx="123.5" cy="68.5" r="2" fill="#FFFFFF"/>
+  <!-- Yeux expressifs -->
+  <ellipse cx="86" cy="64" rx="16" ry="18" fill="#FFFFFF"/>
+  <ellipse cx="125.5" cy="65" rx="15.5" ry="17" fill="#FFFFFF"/>
+  <ellipse cx="92" cy="67.5" rx="6" ry="7.5" fill="#0A0E16"/>
+  <ellipse cx="128.5" cy="68" rx="5.5" ry="7" fill="#0A0E16"/>
+  <circle cx="91" cy="64.5" r="2" fill="#FFFFFF"/>
+  <circle cx="128" cy="65.5" r="2" fill="#FFFFFF"/>
 
-  <!-- Lunettes noires minimalistes (avec fin liseré gris acier) -->
-  <circle cx="87.5" cy="64.5" r="18.5" fill="#38BDF8" fill-opacity="0.09" stroke="#475569" stroke-width="6.2"/>
-  <circle cx="125.5" cy="65.5" r="17.5" fill="#38BDF8" fill-opacity="0.09" stroke="#475569" stroke-width="6.2"/>
-  <circle cx="87.5" cy="64.5" r="18.5" fill="none" stroke="#080A0F" stroke-width="4.6"/>
-  <circle cx="125.5" cy="65.5" r="17.5" fill="none" stroke="#080A0F" stroke-width="4.6"/>
-  <line x1="77" y1="54" x2="84" y2="61" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2.6" stroke-linecap="round"/>
-  <line x1="116" y1="56" x2="123" y2="63" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2.6" stroke-linecap="round"/>
-  <line x1="105" y1="65" x2="109" y2="65" stroke="#475569" stroke-width="6.0" stroke-linecap="round"/>
-  <line x1="105" y1="65" x2="109" y2="65" stroke="#080A0F" stroke-width="4.6" stroke-linecap="round"/>
-  <line x1="56" y1="62" x2="69" y2="65" stroke="#475569" stroke-width="4.6" stroke-linecap="round"/>
-  <line x1="56" y1="62" x2="69" y2="65" stroke="#080A0F" stroke-width="3.2" stroke-linecap="round"/>
-  <line x1="143" y1="65" x2="155" y2="62" stroke="#475569" stroke-width="4.6" stroke-linecap="round"/>
-  <line x1="143" y1="65" x2="155" y2="62" stroke="#080A0F" stroke-width="3.2" stroke-linecap="round"/>
+  <!-- Lunettes dorées très lisibles en petit -->
+  <circle cx="84" cy="62" r="20" fill="#38BDF8" fill-opacity="0.13" stroke="#B45309" stroke-width="7.6"/>
+  <circle cx="127" cy="63" r="19" fill="#38BDF8" fill-opacity="0.13" stroke="#B45309" stroke-width="7.6"/>
+  <circle cx="84" cy="62" r="20" fill="none" stroke="#FBBF24" stroke-width="5.4"/>
+  <circle cx="127" cy="63" r="19" fill="none" stroke="#FBBF24" stroke-width="5.4"/>
+  <line x1="73" y1="51" x2="81" y2="59" stroke="#FFFFFF" stroke-opacity="0.52" stroke-width="3.0" stroke-linecap="round"/>
+  <line x1="117" y1="53" x2="125" y2="61" stroke="#FFFFFF" stroke-opacity="0.52" stroke-width="3.0" stroke-linecap="round"/>
+  <line x1="103" y1="62" x2="109" y2="62" stroke="#B45309" stroke-width="7.6" stroke-linecap="round"/>
+  <line x1="103" y1="62" x2="109" y2="62" stroke="#FBBF24" stroke-width="5.4" stroke-linecap="round"/>
+  <line x1="50" y1="59" x2="65" y2="62" stroke="#B45309" stroke-width="5.4" stroke-linecap="round"/>
+  <line x1="50" y1="59" x2="65" y2="62" stroke="#FBBF24" stroke-width="3.8" stroke-linecap="round"/>
+  <line x1="146" y1="62" x2="159" y2="59" stroke="#B45309" stroke-width="5.4" stroke-linecap="round"/>
+  <line x1="146" y1="62" x2="159" y2="59" stroke="#FBBF24" stroke-width="3.8" stroke-linecap="round"/>
 
-  <!-- Bec orange arrondi avec volume doux -->
-  <path d="M 106 84 C 118 84 130 91 130 97 C 130 103 116 116 106 116 C 96 116 82 103 82 97 C 82 91 94 84 106 84 Z" fill="url(#beakGrad)"/>
+  <!-- Bec orange arrondi -->
+  <path d="M 106 86 C 122 86 136 94 135 101 C 134 109 118 122 106 122 C 94 122 78 109 77 101 C 76 94 90 86 106 86 Z" fill="url(#beakGrad)"/>
 </svg>

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import fr.tuxthographe.android.BuildConfig
 import fr.tuxthographe.android.ui.QuickOverlayActivity
 
 class TuxQuickTileService : TileService() {
@@ -21,6 +22,9 @@ class TuxQuickTileService : TileService() {
     @Suppress("DEPRECATION")
     override fun onClick() {
         super.onClick()
+        if (BuildConfig.HAS_BUBBLE && TuxAccessibilityService.requestForceShowFromTile()) {
+            return
+        }
         val intent = Intent(this, QuickOverlayActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

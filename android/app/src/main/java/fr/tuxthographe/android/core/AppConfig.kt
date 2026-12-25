@@ -155,6 +155,7 @@ data class AppConfig(
     val profilesSchemaVersion: Int = PROFILES_SCHEMA_VERSION,
     val bubbleDirectTapFast: Boolean = false,
     val imeAutoReturnToPrevious: Boolean = true,
+    val hapticFeedbackEnabled: Boolean = true,
     val lanUpdateManifestUrl: String = "",
     val githubRepo: String = DEFAULT_GITHUB_REPO,
 ) {
@@ -214,6 +215,7 @@ data class AppConfig(
         put("android", JSONObject().apply {
             put("bubble_direct_tap_fast", bubbleDirectTapFast)
             put("ime_auto_return_to_previous", imeAutoReturnToPrevious)
+            put("haptic_feedback_enabled", hapticFeedbackEnabled)
             put("lan_update_manifest_url", lanUpdateManifestUrl)
             put("github_repo", githubRepo.ifBlank { DEFAULT_GITHUB_REPO })
         })
@@ -296,6 +298,7 @@ data class AppConfig(
                 profilesSchemaVersion = PROFILES_SCHEMA_VERSION,
                 bubbleDirectTapFast = androidObj?.optBoolean("bubble_direct_tap_fast", false) ?: false,
                 imeAutoReturnToPrevious = androidObj?.optBoolean("ime_auto_return_to_previous", true) ?: true,
+                hapticFeedbackEnabled = androidObj?.optBoolean("haptic_feedback_enabled", true) ?: true,
                 lanUpdateManifestUrl = androidObj?.optString("lan_update_manifest_url", "")?.trim().orEmpty(),
                 githubRepo = androidObj?.optString("github_repo", DEFAULT_GITHUB_REPO)?.trim()
                     ?.ifBlank { DEFAULT_GITHUB_REPO } ?: DEFAULT_GITHUB_REPO,

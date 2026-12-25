@@ -43,6 +43,14 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/tux-release.jks"
           echo "TUX_KEYSTORE_PATH=$RUNNER_TEMP/tux-release.jks" >> "$GITHUB_ENV"
 
+      - name: Read Android version properties
+        id: appver
+        run: |
+          VER_CODE=$(grep '^VERSION_CODE=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          VER_NAME=$(grep '^VERSION_NAME=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          echo "version_code=${VER_CODE:-1}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER_NAME:-0.3.0-android-test}" >> "$GITHUB_OUTPUT"
+
       - name: Run unit tests & build APK
         env:
           TUX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -65,9 +73,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/android-v') && github.ref_name || format('android-build-{0}', github.run_number) }}
-          name: "Tuxthographe Android (${{ github.ref_name }})"
+          name: "Tuxthographe Android v${{ steps.appver.outputs.version_name }} (#${{ steps.appver.outputs.version_code }})"
           prerelease: true
           body: |
             Build automatique Tuxthographe Android (compatible Gboard).
-            versionCode: ${{ github.run_number }}
-          files: android/dist/Tuxthographe-android-debug.apk
+            - **Tuxthographe-android-debug.apk** : édition Standard (Wi-Fi / navigateur, sans accessibilité).
+            - **Tuxthographe-android-bulle-debug.apk** : édition Bulle (USB `adb install`, avec bulle flottante).
+            versionCode: ${{ steps.appver.outputs.version_code }}
+          files: |
+            android/dist/Tuxthographe-android-debug.apk
+            android/dist/Tuxthographe-android-bulle-debug.apk

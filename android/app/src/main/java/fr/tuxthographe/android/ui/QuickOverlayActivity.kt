@@ -109,6 +109,7 @@ class QuickOverlayActivity : AppCompatActivity() {
             binding.btnModeReformulate.isEnabled = true
             when (outcome) {
                 is RouteOutcome.Success -> {
+                    UiHelpers.performSuccessFeedback(this@QuickOverlayActivity)
                     binding.tilSheetResult.visibility = View.VISIBLE
                     binding.etSheetResult.setText(outcome.result.text)
                     binding.layoutApplyActions.visibility = View.VISIBLE
@@ -120,6 +121,7 @@ class QuickOverlayActivity : AppCompatActivity() {
                     binding.tvSheetMeta.text = outcome.reason
                 }
                 is RouteOutcome.Failure -> {
+                    UiHelpers.performErrorFeedback(this@QuickOverlayActivity)
                     binding.tvSheetMeta.visibility = View.VISIBLE
                     binding.tvSheetMeta.text = "Erreur : ${outcome.userMessage}"
                 }

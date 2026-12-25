@@ -654,6 +654,22 @@ class TuxthographeController:
                 return ""
         return ""
 
+    def _should_auto_submit_ai_prompt(self, mode_name: str, profile_id: str) -> bool:
+        return (
+            bool(getattr(self.config, "auto_submit_ai_prompt", True))
+            and mode_name == "reformulate"
+            and profile_id == "ai_prompt"
+        )
+
+    def _send_enter_key(self, ops) -> bool:
+        """Envoie la touche Entrée après un bref délai pour laisser l'éditeur web/Electron valider le collage."""
+        time.sleep(0.08)
+        vk_return = getattr(ops, "VK_RETURN", 0x0D)
+        try:
+            return bool(ops.send_key(vk_return) is not False)
+        except Exception:
+            return False
+
     def _start_return_watcher(
         self,
         hwnd: int,
@@ -1055,11 +1071,15 @@ class TuxthographeController:
                         ops.wait_modifiers_released(0.15)
                         paste_ok = ops.send_ctrl_key("V")
                         trace.paste_ok = bool(paste_ok is not False)
+                        auto_sent = False
+                        if trace.paste_ok and self._should_auto_submit_ai_prompt(mode_name, win_ctx.profile_id):
+                            auto_sent = self._send_enter_key(ops)
                         self._schedule_clipboard_restore(backup, paste_seq, delay_s=0.40)
                         restored = True
                         prefix = "Reformulé" if mode_name == "reformulate" else "Corrigé"
+                        sent_suffix = " & envoyé ↵" if auto_sent else ""
                         model_hint = f" ({result.model})" if result.fallback_note else ""
-                        msg = f"{prefix}{model_hint} (fenêtre ramenée) · {result.latency_ms / 1000:.2f}s"
+                        msg = f"{prefix}{model_hint}{sent_suffix} (fenêtre ramenée) · {result.latency_ms / 1000:.2f}s"
                         trace.outcome = "success"
                         trace.toast_message = msg
                         self._emit_toast(msg, "success")
@@ -1117,11 +1137,15 @@ class TuxthographeController:
                     trace.toast_message = msg
                     self._emit_toast(msg, "warning")
                 else:
+                    auto_sent = False
+                    if self._should_auto_submit_ai_prompt(mode_name, win_ctx.profile_id):
+                        auto_sent = self._send_enter_key(ops)
                     self._schedule_clipboard_restore(backup, paste_seq, delay_s=0.40)
                     restored = True
                     prefix = "Reformulé" if mode_name == "reformulate" else "Corrigé"
+                    sent_suffix = " & envoyé ↵" if auto_sent else ""
                     model_hint = f" ({result.model})" if result.fallback_note else ""
-                    msg = f"{prefix}{model_hint} · {result.latency_ms / 1000:.2f}s"
+                    msg = f"{prefix}{model_hint}{sent_suffix} · {result.latency_ms / 1000:.2f}s"
                     trace.outcome = "success"
                     trace.toast_message = msg
                     self._emit_toast(msg, "success")

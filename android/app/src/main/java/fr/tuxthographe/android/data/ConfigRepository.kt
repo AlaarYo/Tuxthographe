@@ -9,16 +9,30 @@ class ConfigRepository(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val lock = Any()
 
-    fun loadConfig(): AppConfig = synchronized(lock) {
-        val raw = prefs.getString(KEY_CONFIG_JSON, null) ?: return AppConfig()
-        return try {
-            AppConfig.fromJson(raw)
-        } catch (_: Exception) {
-            AppConfig()
+    @Volatile
+    private var cachedConfig: AppConfig? = null
+
+    fun loadConfig(): AppConfig {
+        cachedConfig?.let { return it }
+        return synchronized(lock) {
+            cachedConfig?.let { return@synchronized it }
+            val raw = prefs.getString(KEY_CONFIG_JSON, null)
+            val parsed = if (raw == null) {
+                AppConfig()
+            } else {
+                try {
+                    AppConfig.fromJson(raw)
+                } catch (_: Exception) {
+                    AppConfig()
+                }
+            }
+            cachedConfig = parsed
+            parsed
         }
     }
 
     fun saveConfig(config: AppConfig) = synchronized(lock) {
+        cachedConfig = config
         prefs.edit().putString(KEY_CONFIG_JSON, config.toJson().toString()).apply()
     }
 

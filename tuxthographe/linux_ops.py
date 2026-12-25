@@ -33,6 +33,7 @@ MOD_CONTROL = 0x0002
 MOD_SHIFT = 0x0004
 MOD_WIN = 0x0008
 MOD_NOREPEAT = 0x4000
+VK_RETURN = 0x0D
 VK_RIGHT = 0x27
 
 _STANDALONE_KEYS = frozenset({"PAUSE", *(f"F{i}" for i in range(1, 25))})
@@ -1118,7 +1119,15 @@ def send_key(vk: int) -> bool:
         return True
     backend = _preferred_key_backend()
     _set_io_diag(key_backend=backend)
-    key_name = "Right" if vk == VK_RIGHT else "Escape"
+    if vk == VK_RETURN:
+        key_name = "Return"
+        dotool_key = "enter"
+    elif vk == VK_RIGHT:
+        key_name = "Right"
+        dotool_key = "right"
+    else:
+        key_name = "Escape"
+        dotool_key = "esc"
     try:
         if backend == "wtype":
             res = subprocess.run(
@@ -1132,7 +1141,7 @@ def send_key(vk: int) -> bool:
         if backend == "dotool":
             res = subprocess.run(
                 ["dotool"],
-                input=f"key {key_name.lower()}\n".encode("utf-8"),
+                input=f"key {dotool_key}\n".encode("utf-8"),
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=1.5,
@@ -1151,6 +1160,15 @@ def send_key(vk: int) -> bool:
         if backend == "ydotool" and vk == VK_RIGHT:
             res = subprocess.run(
                 ["ydotool", "key", "106:1", "106:0"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=1.5,
+                check=False,
+            )
+            return res.returncode == 0
+        if backend == "ydotool" and vk == VK_RETURN:
+            res = subprocess.run(
+                ["ydotool", "key", "28:1", "28:0"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=1.5,

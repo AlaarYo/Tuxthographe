@@ -11,6 +11,8 @@ _WRAP_TAG_END_RE = re.compile(r"\r?\n?\s*</texte>\s*$", re.IGNORECASE)
 
 PRESET_GEMINI_MODELS: list[str] = [
     "gemini-3.5-flash-lite",
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
     "gemini-4-hydrogen",
     "gemini-4-helium",
     "gemini-helium",
@@ -44,7 +46,7 @@ PROVIDER_SPECS: dict[str, dict[str, object]] = {
         "env_var": "GEMINI_API_KEY",
         "key_help": "Clé récupérable sur Google AI Studio (aistudio.google.com/apikey).",
         "default_fast_model": "gemini-3.5-flash-lite",
-        "default_reformulate_model": "gemini-helium",
+        "default_reformulate_model": "gemini-3.6-flash",
         "preset_models": PRESET_GEMINI_MODELS,
     },
     "claude": {

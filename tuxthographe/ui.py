@@ -679,6 +679,14 @@ class TuxthographeApp:
         )
         self._send_title_cb.pack(side="left")
 
+        zs_row3 = ctk.CTkFrame(zs_card, fg_color="transparent")
+        zs_row3.pack(fill="x", padx=16, pady=(0, 10))
+        self._auto_submit_ai_cb = ctk.CTkCheckBox(
+            zs_row3,
+            text="Appuyer automatiquement sur Entrée après reformulation d'un Prompt IA",
+        )
+        self._auto_submit_ai_cb.pack(side="left")
+
         split = ctk.CTkFrame(tab, fg_color="transparent")
         split.pack(fill="both", expand=True, padx=8, pady=(0, 6))
         split.grid_columnconfigure(0, weight=3)
@@ -1161,6 +1169,11 @@ class TuxthographeApp:
         else:
             self._send_title_cb.deselect()
 
+        if self._draft_config.auto_submit_ai_prompt:
+            self._auto_submit_ai_cb.select()
+        else:
+            self._auto_submit_ai_cb.deselect()
+
         self._dict_textbox.delete("1.0", "end")
         self._dict_textbox.insert("1.0", "\n".join(self._draft_config.personal_dictionary))
 
@@ -1291,6 +1304,7 @@ class TuxthographeApp:
             self._draft_config.zero_selection_max_chars = 3000
         self._draft_config.read_browser_url = bool(self._read_url_cb.get())
         self._draft_config.send_window_title_to_ai = bool(self._send_title_cb.get())
+        self._draft_config.auto_submit_ai_prompt = bool(self._auto_submit_ai_cb.get())
 
         raw_dict = self._dict_textbox.get("1.0", "end-1c")
         self._draft_config.personal_dictionary = parse_dictionary_text(raw_dict)

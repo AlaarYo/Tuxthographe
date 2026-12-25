@@ -52,4 +52,27 @@ class AppUpdaterTest {
         assertEquals("https://example.com/Tuxthographe-android-debug.apk", info.apkUrl)
         assertFalse(info.isUpdateAvailable)
     }
+
+    @Test
+    fun selectsStandardOrBulleApkBasedOnEdition() {
+        val json = """
+            [
+              {
+                "tag_name": "android-v0.3.1",
+                "draft": false,
+                "body": "versionCode: 9",
+                "assets": [
+                  {"name": "Tuxthographe-android-bulle-debug.apk", "browser_download_url": "https://example.com/bulle.apk"},
+                  {"name": "Tuxthographe-android-debug.apk", "browser_download_url": "https://example.com/standard.apk"}
+                ]
+              }
+            ]
+        """.trimIndent()
+        val std = AppUpdater.parseGitHubReleases(json, currentVersionCode = 8, currentVersionName = "0.3.0", preferBulleEdition = false)
+        val bulle = AppUpdater.parseGitHubReleases(json, currentVersionCode = 8, currentVersionName = "0.3.0", preferBulleEdition = true)
+        assertEquals("https://example.com/standard.apk", std!!.apkUrl)
+        assertTrue(std.isUpdateAvailable)
+        assertEquals("https://example.com/bulle.apk", bulle!!.apkUrl)
+        assertTrue(bulle.isUpdateAvailable)
+    }
 }

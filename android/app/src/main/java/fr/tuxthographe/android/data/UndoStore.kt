@@ -4,6 +4,7 @@ data class UndoSnapshot(
     val packageName: String,
     val originalText: String,
     val correctedText: String,
+    val selectionOnly: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis(),
 )
 
@@ -12,12 +13,18 @@ object UndoStore {
     private var lastSnapshot: UndoSnapshot? = null
     private const val MAX_AGE_MS = 5 * 60 * 1000L
 
-    fun save(packageName: String, originalText: String, correctedText: String) {
+    fun save(
+        packageName: String,
+        originalText: String,
+        correctedText: String,
+        selectionOnly: Boolean = false,
+    ) {
         synchronized(lock) {
             lastSnapshot = UndoSnapshot(
                 packageName = packageName,
                 originalText = originalText,
                 correctedText = correctedText,
+                selectionOnly = selectionOnly,
             )
         }
     }

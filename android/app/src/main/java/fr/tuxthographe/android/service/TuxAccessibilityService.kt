@@ -4,13 +4,17 @@ import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.graphics.PixelFormat
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -22,24 +26,36 @@ import fr.tuxthographe.android.llm.RouteOutcome
 import fr.tuxthographe.android.ui.UiHelpers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.lang.ref.WeakReference
 import kotlin.math.abs
 
 /**
- * Bulle flottante Tuxthographe (opt-in) utilisant `TYPE_ACCESSIBILITY_OVERLAY`.
- * Permet de garder Gboard intact et de corriger tout le champ texte en 1 tap sans sélection manuelle.
+ * Mode principal #2 (édition Bulle / USB) : Bulle flottante utilisant `TYPE_ACCESSIBILITY_OVERLAY`.
+ * Optimisations & sécurité :
+ * - debounce 120 ms sur les événements clavier ;
+ * - ignore les placeholders (`isShowingHintText`) ;
+ * - scan multi-fenêtres (`windows`) en repli de `rootInActiveWindow` ;
+ * - détection de domaine navigateur (barre d'URL) pour le profil contextuel ;
+ * - garde anti-remplacement d'une autre app (`expectedPkg`) si l'utilisateur change de fenêtre ;
+ * - nettoyage propre des runnables et coroutines (`hideBubble` / `onDestroy`) ;
+ * - 1 tap = correction rapide, appui long = choix Corriger / Reformuler / Annuler.
  */
 class TuxAccessibilityService : AccessibilityService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeJob: Job? = null
     private var windowManager: WindowManager? = null
     private var bubbleView: View? = null
     private var bubbleParams: WindowManager.LayoutParams? = null
     private var isExpanded = false
     private var isBusy = false
     private var lastFocusedPackage = ""
+    private var pendingFallbackPkg = ""
     private var lastFieldHasText = false
 
     private var ivTux: ImageView? = null
@@ -47,9 +63,20 @@ class TuxAccessibilityService : AccessibilityService() {
     private var layoutActions: LinearLayout? = null
     private var btnUndo: TextView? = null
 
+    private var activeLongPressRunnable: Runnable? = null
+
+    private val resetBubbleBgRunnable = Runnable {
+        bubbleView?.setBackgroundResource(R.drawable.bg_bubble_pill)
+    }
+
+    private val pendingRefreshRunnable = Runnable {
+        refreshBubbleVisibility(pendingFallbackPkg)
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        activeInstance = WeakReference(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -63,7 +90,14 @@ class TuxAccessibilityService : AccessibilityService() {
             type == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
             type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED
         ) {
-            refreshBubbleVisibility(pkg)
+            pendingFallbackPkg = pkg
+            mainHandler.removeCallbacks(pendingRefreshRunnable)
+            val delayMs = if (type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED) REFRESH_DEBOUNCE_MS else 0L
+            if (delayMs > 0L) {
+                mainHandler.postDelayed(pendingRefreshRunnable, delayMs)
+            } else {
+                refreshBubbleVisibility(pkg)
+            }
         }
     }
 
@@ -87,18 +121,77 @@ class TuxAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun forceShowFromTile(): Boolean {
+        val focused = findFocusedEditableNode() ?: return false
+        lastFocusedPackage = focused.packageName?.toString().orEmpty().ifBlank { lastFocusedPackage }
+        lastFieldHasText = extractNodeText(focused).count { it.isLetter() } >= 1
+        showBubble()
+        isExpanded = true
+        layoutActions?.visibility = View.VISIBLE
+        updateUndoVisibility()
+        UiHelpers.performSuccessFeedback(this)
+        return true
+    }
+
     private fun findFocusedEditableNode(): AccessibilityNodeInfo? {
-        val root = rootInActiveWindow ?: return null
-        val node = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return null
-        if (!node.isEditable || node.isPassword) return null
+        val rootNode = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        if (isUsableEditableNode(rootNode)) {
+            return rootNode
+        }
+        val appWindows = try {
+            windows
+        } catch (_: Exception) {
+            null
+        } ?: return null
+        for (win in appWindows) {
+            if (win.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
+            val root = try {
+                win.root
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val candidate = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (isUsableEditableNode(candidate)) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    private fun isUsableEditableNode(node: AccessibilityNodeInfo?): Boolean {
+        node ?: return false
+        if (!node.isEditable || node.isPassword) return false
         val pkg = node.packageName?.toString().orEmpty()
-        if (pkg == packageName) return null
-        return node
+        return pkg != packageName
     }
 
     private fun extractNodeText(node: AccessibilityNodeInfo): String {
-        val raw = node.text?.toString().orEmpty()
-        return raw
+        if (node.isShowingHintText) return ""
+        return node.text?.toString().orEmpty()
+    }
+
+    private fun extractBrowserUrlDomain(pkg: String): String {
+        val viewIds = BROWSER_URL_BAR_IDS[pkg] ?: return ""
+        val root = rootInActiveWindow ?: return ""
+        for (resId in viewIds) {
+            val nodes = try {
+                root.findAccessibilityNodeInfosByViewId(resId)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            for (n in nodes) {
+                val raw = n.text?.toString()?.trim().orEmpty()
+                if (raw.isNotEmpty() && raw.contains('.')) {
+                    return raw.substringAfter("://").substringBefore('/').substringBefore('?').lowercase()
+                }
+            }
+        }
+        return ""
+    }
+
+    private fun cancelLongPress() {
+        activeLongPressRunnable?.let { mainHandler.removeCallbacks(it) }
+        activeLongPressRunnable = null
     }
 
     @SuppressLint("InflateParams", "ClickableViewAccessibility")
@@ -132,6 +225,12 @@ class TuxAccessibilityService : AccessibilityService() {
         btnReform.setOnClickListener { runCorrection("reformulate") }
         btnUndo?.setOnClickListener { applyUndo() }
         btnClose.setOnClickListener {
+            if (isBusy) {
+                activeJob?.cancel()
+                activeJob = null
+                isBusy = false
+                pbBusy?.visibility = View.GONE
+            }
             isExpanded = false
             layoutActions?.visibility = View.GONE
             if (!lastFieldHasText) hideBubble()
@@ -142,6 +241,19 @@ class TuxAccessibilityService : AccessibilityService() {
         var touchX = 0f
         var touchY = 0f
         var moved = false
+        var longPressTriggered = false
+        val longPressTimeoutMs = ViewConfiguration.getLongPressTimeout().toLong().coerceIn(380L, 600L)
+        val longPressRunnable = Runnable {
+            if (!moved && !isBusy && bubbleView != null) {
+                longPressTriggered = true
+                isExpanded = true
+                layoutActions?.visibility = View.VISIBLE
+                updateUndoVisibility()
+                UiHelpers.performSuccessFeedback(this@TuxAccessibilityService)
+            }
+        }
+        activeLongPressRunnable = longPressRunnable
+
         ivTux?.setOnTouchListener { _, ev ->
             when (ev.action) {
                 MotionEvent.ACTION_DOWN -> {
@@ -150,6 +262,9 @@ class TuxAccessibilityService : AccessibilityService() {
                     touchX = ev.rawX
                     touchY = ev.rawY
                     moved = false
+                    longPressTriggered = false
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    mainHandler.postDelayed(longPressRunnable, longPressTimeoutMs)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -157,6 +272,7 @@ class TuxAccessibilityService : AccessibilityService() {
                     val dy = ev.rawY - touchY
                     if (abs(dx) > 10 || abs(dy) > 10) {
                         moved = true
+                        mainHandler.removeCallbacks(longPressRunnable)
                         params.x = (initialX - dx.toInt()).coerceAtLeast(0)
                         params.y = (initialY + dy.toInt()).coerceIn(60, metrics.heightPixels - 180)
                         try {
@@ -167,9 +283,14 @@ class TuxAccessibilityService : AccessibilityService() {
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!moved && !isBusy) {
+                    mainHandler.removeCallbacks(longPressRunnable)
+                    if (!moved && !longPressTriggered && !isBusy) {
                         onBubbleTapped()
                     }
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    mainHandler.removeCallbacks(longPressRunnable)
                     true
                 }
                 else -> false
@@ -181,10 +302,13 @@ class TuxAccessibilityService : AccessibilityService() {
             bubbleView = view
             bubbleParams = params
         } catch (_: Exception) {
+            cancelLongPress()
         }
     }
 
     private fun hideBubble() {
+        cancelLongPress()
+        mainHandler.removeCallbacks(resetBubbleBgRunnable)
         val view = bubbleView ?: return
         try {
             windowManager?.removeView(view)
@@ -192,7 +316,26 @@ class TuxAccessibilityService : AccessibilityService() {
         }
         bubbleView = null
         bubbleParams = null
+        ivTux = null
+        pbBusy = null
+        layoutActions = null
+        btnUndo = null
         isExpanded = false
+    }
+
+    private fun pulseSuccessVisual() {
+        val view = bubbleView ?: return
+        mainHandler.removeCallbacks(resetBubbleBgRunnable)
+        view.setBackgroundResource(R.drawable.bg_bubble_pill_success)
+        view.animate()
+            .scaleX(1.08f)
+            .scaleY(1.08f)
+            .setDuration(120L)
+            .withEndAction {
+                view.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+            }
+            .start()
+        mainHandler.postDelayed(resetBubbleBgRunnable, 900L)
     }
 
     private fun onBubbleTapped() {
@@ -216,6 +359,7 @@ class TuxAccessibilityService : AccessibilityService() {
         if (isBusy) return
         val node = findFocusedEditableNode()
         if (node == null) {
+            UiHelpers.performErrorFeedback(this)
             UiHelpers.showToast(this, "Clique d'abord dans un champ de texte.")
             return
         }
@@ -227,6 +371,7 @@ class TuxAccessibilityService : AccessibilityService() {
             return
         }
 
+        val browserDomain = extractBrowserUrlDomain(pkg)
         isBusy = true
         isExpanded = false
         layoutActions?.visibility = View.GONE
@@ -234,29 +379,33 @@ class TuxAccessibilityService : AccessibilityService() {
 
         val app = application as TuxApplication
         val appLabel = UiHelpers.resolveAppLabel(this, pkg)
-        scope.launch {
+        activeJob = scope.launch {
             val outcome = app.llmRouter.process(
                 text = original,
                 modeName = modeName,
                 sourcePackage = pkg,
                 sourceAppLabel = appLabel,
+                extraContextHint = browserDomain,
             )
             isBusy = false
             pbBusy?.visibility = View.GONE
             when (outcome) {
                 is RouteOutcome.Success -> {
                     val corrected = outcome.result.text
-                    val applied = replaceFocusedNodeText(corrected)
+                    val applied = replaceFocusedNodeText(corrected, expectedPkg = pkg)
+                    UiHelpers.performSuccessFeedback(this@TuxAccessibilityService)
+                    pulseSuccessVisual()
                     if (applied) {
+                        val suffix = if (browserDomain.isNotEmpty()) " · ${outcome.context.profileLabel}" else ""
                         UiHelpers.showToast(
                             this@TuxAccessibilityService,
-                            "✓ ${if (modeName == "reformulate") "Reformulé" else "Corrigé"} · ${outcome.result.latencyMs} ms",
+                            "✓ ${if (modeName == "reformulate") "Reformulé" else "Corrigé"} · ${outcome.result.latencyMs} ms$suffix",
                         )
                     } else {
                         UiHelpers.copyToClipboard(this@TuxAccessibilityService, "Tuxthographe", corrected)
                         UiHelpers.showToast(
                             this@TuxAccessibilityService,
-                            "Champ protégé — texte corrigé copié (Coller).",
+                            "App changée ou champ protégé — texte corrigé copié.",
                             longDuration = true,
                         )
                     }
@@ -266,6 +415,7 @@ class TuxAccessibilityService : AccessibilityService() {
                     UiHelpers.showToast(this@TuxAccessibilityService, outcome.reason)
                 }
                 is RouteOutcome.Failure -> {
+                    UiHelpers.performErrorFeedback(this@TuxAccessibilityService)
                     UiHelpers.showToast(this@TuxAccessibilityService, outcome.userMessage, longDuration = true)
                 }
             }
@@ -273,8 +423,10 @@ class TuxAccessibilityService : AccessibilityService() {
     }
 
     private fun applyUndo() {
-        val snap = UndoStore.consumeForPackage(lastFocusedPackage) ?: return
-        val ok = replaceFocusedNodeText(snap.originalText)
+        val targetPkg = lastFocusedPackage
+        val snap = UndoStore.consumeForPackage(targetPkg) ?: return
+        val ok = replaceFocusedNodeText(snap.originalText, expectedPkg = targetPkg)
+        UiHelpers.performSuccessFeedback(this)
         if (ok) {
             UiHelpers.showToast(this, "↩ Texte d'origine restauré")
         } else {
@@ -284,8 +436,12 @@ class TuxAccessibilityService : AccessibilityService() {
         updateUndoVisibility()
     }
 
-    private fun replaceFocusedNodeText(newText: String): Boolean {
+    private fun replaceFocusedNodeText(newText: String, expectedPkg: String): Boolean {
         val freshNode = findFocusedEditableNode() ?: return false
+        val currentPkg = freshNode.packageName?.toString().orEmpty()
+        if (expectedPkg.isNotBlank() && currentPkg.isNotBlank() && currentPkg != expectedPkg) {
+            return false
+        }
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, newText)
         }
@@ -305,8 +461,41 @@ class TuxAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacks(pendingRefreshRunnable)
+        cancelLongPress()
+        activeJob?.cancel()
+        activeJob = null
+        if (activeInstance?.get() === this) {
+            activeInstance = null
+        }
         hideBubble()
         scope.cancel()
         super.onDestroy()
+    }
+
+    companion object {
+        private const val REFRESH_DEBOUNCE_MS = 120L
+
+        @Volatile
+        private var activeInstance: WeakReference<TuxAccessibilityService>? = null
+
+        private val BROWSER_URL_BAR_IDS: Map<String, List<String>> = mapOf(
+            "com.android.chrome" to listOf("com.android.chrome:id/url_bar"),
+            "com.chrome.beta" to listOf("com.chrome.beta:id/url_bar"),
+            "com.brave.browser" to listOf("com.brave.browser:id/url_bar"),
+            "com.microsoft.emmx" to listOf("com.microsoft.emmx:id/url_bar"),
+            "com.vivaldi.browser" to listOf("com.vivaldi.browser:id/url_bar"),
+            "com.opera.browser" to listOf("com.opera.browser:id/url_field"),
+            "org.mozilla.firefox" to listOf("org.mozilla.firefox:id/mozac_browser_toolbar_url_view"),
+            "org.mozilla.fenix" to listOf("org.mozilla.fenix:id/mozac_browser_toolbar_url_view"),
+        )
+
+        /**
+         * Déclenchement « secours » depuis la tuile des paramètres rapides (façon Bitwarden).
+         */
+        fun requestForceShowFromTile(): Boolean {
+            val service = activeInstance?.get() ?: return false
+            return service.forceShowFromTile()
+        }
     }
 }

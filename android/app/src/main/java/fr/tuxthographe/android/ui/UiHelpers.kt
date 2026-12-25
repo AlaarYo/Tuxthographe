@@ -5,10 +5,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
+import fr.tuxthographe.android.TuxApplication
 import fr.tuxthographe.android.ime.TuxQuickImeService
 import fr.tuxthographe.android.service.TuxAccessibilityService
 
@@ -83,5 +88,56 @@ object UiHelpers {
             message,
             if (longDuration) Toast.LENGTH_LONG else Toast.LENGTH_SHORT,
         ).show()
+    }
+
+    private fun isHapticEnabled(context: Context): Boolean {
+        return try {
+            (context.applicationContext as? TuxApplication)?.configRepo?.loadConfig()?.hapticFeedbackEnabled != false
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun getVibrator(context: Context): Vibrator? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+            } else {
+                context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun performSuccessFeedback(context: Context) {
+        if (!isHapticEnabled(context)) return
+        try {
+            val vibrator = getVibrator(context) ?: return
+            if (!vibrator.hasVibrator()) return
+            val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+            } else {
+                VibrationEffect.createOneShot(25L, VibrationEffect.DEFAULT_AMPLITUDE)
+            }
+            vibrator.vibrate(effect)
+        } catch (_: Exception) {
+        }
+    }
+
+    fun performErrorFeedback(context: Context) {
+        if (!isHapticEnabled(context)) return
+        try {
+            val vibrator = getVibrator(context) ?: return
+            if (!vibrator.hasVibrator()) return
+            val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
+            } else {
+                VibrationEffect.createWaveform(longArrayOf(0L, 25L, 45L, 25L), -1)
+            }
+            vibrator.vibrate(effect)
+        } catch (_: Exception) {
+        }
     }
 }

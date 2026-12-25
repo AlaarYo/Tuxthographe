@@ -6,17 +6,19 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import fr.tuxthographe.android.core.LlmCommon
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * Stockage chiffré des clés API via Android Keystore (AES-256-GCM).
+ * Stockage chiffré des clés API via Android Keystore (AES-256-GCM) avec cache mémoire.
  * Aucune clé n'est stockée en clair sur disque.
  */
 class SecretStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val cache = ConcurrentHashMap<String, String>()
 
     private fun getOrCreateKey(): SecretKey {
         val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
@@ -40,6 +42,7 @@ class SecretStore(context: Context) {
         val pid = LlmCommon.normalizeProviderId(provider)
         val clean = plainKey.trim()
         if (clean.isEmpty()) {
+            cache[pid] = ""
             prefs.edit().remove(prefKey(pid)).apply()
             return
         }
@@ -53,30 +56,42 @@ class SecretStore(context: Context) {
             System.arraycopy(iv, 0, combined, 1, iv.size)
             System.arraycopy(encrypted, 0, combined, 1 + iv.size, encrypted.size)
             val encoded = Base64.encodeToString(combined, Base64.NO_WRAP)
+            cache[pid] = clean
             prefs.edit().putString(prefKey(pid), encoded).apply()
         } catch (_: Exception) {
             // If keystore was invalidated, refuse silently to store plaintext.
+            cache[pid] = ""
             prefs.edit().remove(prefKey(pid)).apply()
         }
     }
 
     fun getApiKey(provider: String): String {
         val pid = LlmCommon.normalizeProviderId(provider)
+        cache[pid]?.let { return it }
         val encoded = prefs.getString(prefKey(pid), null).orEmpty()
-        if (encoded.isEmpty()) return ""
-        return try {
+        if (encoded.isEmpty()) {
+            cache[pid] = ""
+            return ""
+        }
+        val decrypted = try {
             val combined = Base64.decode(encoded, Base64.NO_WRAP)
-            if (combined.size < 2) return ""
-            val ivLen = combined[0].toInt() and 0xFF
-            if (combined.size <= 1 + ivLen) return ""
-            val iv = combined.copyOfRange(1, 1 + ivLen)
-            val cipherText = combined.copyOfRange(1 + ivLen, combined.size)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(cipherText), Charsets.UTF_8)
+            if (combined.size < 2) ""
+            else {
+                val ivLen = combined[0].toInt() and 0xFF
+                if (combined.size <= 1 + ivLen) ""
+                else {
+                    val iv = combined.copyOfRange(1, 1 + ivLen)
+                    val cipherText = combined.copyOfRange(1 + ivLen, combined.size)
+                    val cipher = Cipher.getInstance(TRANSFORMATION)
+                    cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+                    String(cipher.doFinal(cipherText), Charsets.UTF_8)
+                }
+            }
         } catch (_: Exception) {
             ""
         }
+        cache[pid] = decrypted
+        return decrypted
     }
 
     fun hasApiKey(provider: String): Boolean = getApiKey(provider).isNotBlank()

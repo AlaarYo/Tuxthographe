@@ -56,7 +56,10 @@ class AppUpdater(
         }
     }
 
-    suspend fun checkGitHubReleases(repo: String): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
+    suspend fun checkGitHubReleases(
+        repo: String,
+        preferBulleEdition: Boolean = BuildConfig.HAS_BUBBLE,
+    ): Result<ReleaseInfo> = withContext(Dispatchers.IO) {
         try {
             val cleanRepo = repo.trim().trim('/')
             if (!cleanRepo.contains('/')) {
@@ -78,6 +81,7 @@ class AppUpdater(
                 json = body,
                 currentVersionCode = BuildConfig.VERSION_CODE,
                 currentVersionName = BuildConfig.VERSION_NAME,
+                preferBulleEdition = preferBulleEdition,
             ) ?: return@withContext Result.failure(RuntimeException("Aucune release contenant un fichier .apk trouvée sur $cleanRepo."))
             Result.success(info)
         } catch (exc: Exception) {
@@ -219,22 +223,31 @@ class AppUpdater(
             json: String,
             currentVersionCode: Int,
             currentVersionName: String,
+            preferBulleEdition: Boolean = false,
         ): ReleaseInfo? {
             val arr = JSONArray(json)
             for (i in 0 until arr.length()) {
                 val rel = arr.optJSONObject(i) ?: continue
                 if (rel.optBoolean("draft", false)) continue
                 val assets = rel.optJSONArray("assets") ?: continue
-                var apkUrl = ""
+                val apkAssets = mutableListOf<Pair<String, String>>()
                 for (j in 0 until assets.length()) {
                     val asset = assets.optJSONObject(j) ?: continue
                     val name = asset.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = asset.optString("browser_download_url", "")
-                        break
+                    val url = asset.optString("browser_download_url", "")
+                    if (name.endsWith(".apk", ignoreCase = true) && url.isNotBlank()) {
+                        apkAssets.add(name to url)
                     }
                 }
-                if (apkUrl.isBlank()) continue
+                if (apkAssets.isEmpty()) continue
+                val chosen = if (preferBulleEdition) {
+                    apkAssets.firstOrNull { it.first.contains("bulle", ignoreCase = true) }
+                        ?: apkAssets.first()
+                } else {
+                    apkAssets.firstOrNull { !it.first.contains("bulle", ignoreCase = true) }
+                        ?: apkAssets.first()
+                }
+                val apkUrl = chosen.second
                 val tag = rel.optString("tag_name", "").ifBlank { rel.optString("name", "release") }
                 val body = rel.optString("body", "")
                 val published = rel.optString("published_at", "")

@@ -254,13 +254,15 @@ class TestGeminiClientV02(unittest.TestCase):
     def test_format_gemini_error(self) -> None:
         self.assertIn("Quota", format_gemini_error(Exception("429 RESOURCE_EXHAUSTED")))
         self.assertIn("surchargé", format_gemini_error(Exception("503 UNAVAILABLE")))
-        self.assertIn("surchargé", format_gemini_error(Exception("504 DEADLINE_EXCEEDED")))
+        err_504 = format_gemini_error(Exception("504 DEADLINE_EXCEEDED"))
+        self.assertIn("Délai", err_504)
+        self.assertIn("surchargé", err_504)
         self.assertIn("invalide", format_gemini_error(Exception("401 API_KEY_INVALID")))
         self.assertIn("introuvable", format_gemini_error(Exception("404 model not found")))
         self.assertIn("Délai", format_gemini_error(Exception("Read timed out")))
         self.assertIn("réseau", format_gemini_error(Exception("getaddrinfo failed")))
 
-    def test_overload_fallback_to_helium_and_min_10s_deadline(self) -> None:
+    def test_overload_fallback_to_flash_caps_power_and_min_10s_deadline(self) -> None:
         engine = GeminiEngine("fake-key")
         mock_client = MagicMock()
         mock_resp = SimpleNamespace(
@@ -283,17 +285,171 @@ class TestGeminiClientV02(unittest.TestCase):
 
         # Passing 4s should clamp up to Gemini's 10_000ms minimum deadline
         res = engine.process_text("bonjour j aimerai savoir", mode_cfg, "prompt", timeout_s=4)
-        self.assertEqual(res.model, "gemini-4-helium")
-        self.assertIn("gemini-4-helium", res.fallback_note)
+        self.assertEqual(res.model, "gemini-3.6-flash")
+        self.assertIn("gemini-3.6-flash", res.fallback_note)
         self.assertEqual(mock_client.models.generate_content.call_count, 2)
         first_call = mock_client.models.generate_content.call_args_list[0]
         second_call = mock_client.models.generate_content.call_args_list[1]
         self.assertEqual(first_call.kwargs["config"].http_options.timeout, 10_000)
-        self.assertEqual(second_call.kwargs["model"], "gemini-4-helium")
+        self.assertEqual(second_call.kwargs["model"], "gemini-3.6-flash")
         self.assertEqual(
+            second_call.kwargs["config"].thinking_config.thinking_level,
+            types.ThinkingLevel.LOW,
+        )
+        self.assertNotEqual(
             second_call.kwargs["config"].thinking_config.thinking_level,
             types.ThinkingLevel.HIGH,
         )
+
+    def test_reformulate_low_power_gets_25s_primary_timeout(self) -> None:
+        engine = GeminiEngine("fake-key")
+        mock_client = MagicMock()
+        mock_client.models.generate_content.return_value = SimpleNamespace(
+            text="Message reformulé.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=20,
+                candidates_token_count=5,
+                thoughts_token_count=10,
+            ),
+        )
+        engine._client = mock_client
+
+        mode_cfg = AppConfig().reformulate_mode
+        mode_cfg.model = "gemini-helium"
+        mode_cfg.power_level = "low"
+        engine.process_text("message pas top", mode_cfg, "prompt", timeout_s=35)
+        call_cfg = mock_client.models.generate_content.call_args_list[0].kwargs["config"]
+        self.assertEqual(call_cfg.http_options.timeout, 25_000)
+
+    def test_overload_and_quota_multi_step_fallback_chain(self) -> None:
+        engine = GeminiEngine("fake-key")
+        mock_client = MagicMock()
+        mock_resp = SimpleNamespace(
+            text="Message reformulé en secours.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=20,
+                candidates_token_count=6,
+                thoughts_token_count=0,
+            ),
+        )
+        mock_client.models.generate_content.side_effect = [
+            Exception("504 DEADLINE_EXCEEDED: deadline expired"),
+            Exception("429 RESOURCE_EXHAUSTED: quota exceeded"),
+            mock_resp,
+        ]
+        engine._client = mock_client
+
+        mode_cfg = AppConfig().reformulate_mode
+        mode_cfg.model = "gemini-helium"
+        mode_cfg.power_level = "low"
+        res = engine.process_text("message test", mode_cfg, "prompt", timeout_s=35)
+        self.assertEqual(res.model, "gemini-3.5-flash")
+        self.assertIn("gemini-3.5-flash", res.fallback_note)
+        self.assertIn("délai dépassé", res.fallback_note)
+        self.assertEqual(mock_client.models.generate_content.call_count, 3)
+        calls = mock_client.models.generate_content.call_args_list
+        self.assertEqual(calls[0].kwargs["model"], "gemini-helium")
+        self.assertEqual(calls[1].kwargs["model"], "gemini-3.6-flash")
+        self.assertEqual(calls[2].kwargs["model"], "gemini-3.5-flash")
+        self.assertEqual(
+            calls[2].kwargs["config"].thinking_config.thinking_level,
+            types.ThinkingLevel.LOW,
+        )
+
+    def test_quota_429_triggers_fallback_to_other_model(self) -> None:
+        engine = GeminiEngine("fake-key")
+        mock_client = MagicMock()
+        mock_resp = SimpleNamespace(
+            text="Texte reformulé.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=15,
+                candidates_token_count=5,
+                thoughts_token_count=0,
+            ),
+        )
+        mock_client.models.generate_content.side_effect = [
+            Exception("429 RESOURCE_EXHAUSTED: Free Tier daily limit exceeded"),
+            mock_resp,
+        ]
+        engine._client = mock_client
+
+        mode_cfg = AppConfig().reformulate_mode
+        mode_cfg.model = "gemini-helium"
+        mode_cfg.power_level = "low"
+        res = engine.process_text("texte", mode_cfg, "prompt", timeout_s=35)
+        self.assertEqual(res.model, "gemini-3.6-flash")
+        self.assertIn("quota", res.fallback_note)
+
+    def test_fallback_retries_without_thinking_on_400(self) -> None:
+        engine = GeminiEngine("fake-key")
+        mock_client = MagicMock()
+        mock_resp = SimpleNamespace(
+            text="Reformulation OK.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=12,
+                candidates_token_count=4,
+                thoughts_token_count=0,
+            ),
+        )
+        mock_client.models.generate_content.side_effect = [
+            Exception("503 UNAVAILABLE: overloaded"),
+            Exception("400 INVALID_ARGUMENT: thinking_level is not supported by this model"),
+            mock_resp,
+        ]
+        engine._client = mock_client
+
+        mode_cfg = AppConfig().reformulate_mode
+        mode_cfg.model = "gemini-helium"
+        mode_cfg.power_level = "low"
+        res = engine.process_text("texte", mode_cfg, "prompt", timeout_s=35)
+        self.assertEqual(res.model, "gemini-3.6-flash")
+        self.assertEqual(res.text, "Reformulation OK.")
+        self.assertIn("gemini-3.6-flash", res.fallback_note)
+        self.assertIn("réflexion ignoré", res.fallback_note)
+        self.assertEqual(mock_client.models.generate_content.call_count, 3)
+        third_cfg = mock_client.models.generate_content.call_args_list[2].kwargs["config"]
+        self.assertIsNone(third_cfg.thinking_config)
+
+    def test_rest_path_falls_back_on_504_and_429(self) -> None:
+        engine = GeminiEngine("fake-key")
+        mock_session = MagicMock()
+
+        def _fake_resp(status_code: int, payload: dict | None = None, text: str = ""):
+            return SimpleNamespace(
+                status_code=status_code,
+                text=text,
+                json=lambda: payload or {},
+            )
+
+        mock_session.post.side_effect = [
+            _fake_resp(504, text="DEADLINE_EXCEEDED"),
+            _fake_resp(429, text="RESOURCE_EXHAUSTED"),
+            _fake_resp(
+                200,
+                payload={
+                    "candidates": [{"content": {"parts": [{"text": "Reformulé REST."}]}}],
+                    "usageMetadata": {
+                        "promptTokenCount": 14,
+                        "candidatesTokenCount": 4,
+                        "thoughtsTokenCount": 0,
+                    },
+                },
+            ),
+        ]
+        engine._session = mock_session
+
+        mode_cfg = AppConfig().reformulate_mode
+        mode_cfg.model = "gemini-helium"
+        mode_cfg.power_level = "low"
+        res = engine._process_text_rest("texte", mode_cfg, "prompt", timeout_s=35.0)
+        self.assertEqual(res.model, "gemini-3.5-flash")
+        self.assertEqual(res.text, "Reformulé REST.")
+        self.assertIn("gemini-3.5-flash", res.fallback_note)
+        self.assertIn("délai dépassé", res.fallback_note)
+        self.assertEqual(mock_session.post.call_count, 3)
+        self.assertIn("gemini-helium", mock_session.post.call_args_list[0].args[0])
+        self.assertIn("gemini-3.6-flash", mock_session.post.call_args_list[1].args[0])
+        self.assertIn("gemini-3.5-flash", mock_session.post.call_args_list[2].args[0])
 
     def test_deep_reformulate_primary_timeout_25s(self) -> None:
         engine = GeminiEngine("fake-key")
@@ -399,6 +555,175 @@ class TestGeminiClientV02(unittest.TestCase):
 
         second_cfg = mock_client.models.generate_content.call_args_list[1].kwargs["config"]
         self.assertIsNone(second_cfg.thinking_config)
+
+    def test_no_thinking_model_remembered_avoids_repeat_400(self) -> None:
+        engine = GeminiEngine("fake-key")
+        mock_client = MagicMock()
+        mock_resp_1 = SimpleNamespace(
+            text="Première réponse OK.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=10,
+                candidates_token_count=4,
+                thoughts_token_count=0,
+            ),
+        )
+        mock_resp_2 = SimpleNamespace(
+            text="Deuxième réponse OK.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=10,
+                candidates_token_count=4,
+                thoughts_token_count=0,
+            ),
+        )
+        mock_client.models.generate_content.side_effect = [
+            Exception("400 INVALID_ARGUMENT: thinking_level is not supported by this model"),
+            mock_resp_1,
+            mock_resp_2,
+        ]
+        engine._client = mock_client
+
+        mode_cfg = AppConfig().reformulate_mode
+        mode_cfg.model = "gemini-3.6-flash"
+        mode_cfg.power_level = "low"
+        res1 = engine.process_text("premier texte", mode_cfg, "prompt", timeout_s=35)
+        res2 = engine.process_text("deuxième texte", mode_cfg, "prompt", timeout_s=35)
+
+        self.assertEqual(res1.text, "Première réponse OK.")
+        self.assertEqual(res2.text, "Deuxième réponse OK.")
+        self.assertEqual(mock_client.models.generate_content.call_count, 3)
+        third_cfg = mock_client.models.generate_content.call_args_list[2].kwargs["config"]
+        self.assertIsNone(third_cfg.thinking_config)
+
+    def test_cooldown_routes_directly_to_healthy_fallback(self) -> None:
+        engine = GeminiEngine("fake-key")
+        mock_client = MagicMock()
+        mock_resp_1 = SimpleNamespace(
+            text="Premier secours OK.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=12,
+                candidates_token_count=4,
+                thoughts_token_count=0,
+            ),
+        )
+        mock_resp_2 = SimpleNamespace(
+            text="Deuxième routage direct OK.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=12,
+                candidates_token_count=4,
+                thoughts_token_count=0,
+            ),
+        )
+        mock_client.models.generate_content.side_effect = [
+            Exception("504 DEADLINE_EXCEEDED: timeout"),
+            mock_resp_1,
+            mock_resp_2,
+        ]
+        engine._client = mock_client
+
+        mode_cfg = AppConfig().reformulate_mode
+        mode_cfg.model = "gemini-helium"
+        mode_cfg.power_level = "low"
+        res1 = engine.process_text("texte un", mode_cfg, "prompt", timeout_s=35)
+        res2 = engine.process_text("texte deux", mode_cfg, "prompt", timeout_s=35)
+
+        self.assertEqual(res1.model, "gemini-3.6-flash")
+        self.assertEqual(res2.model, "gemini-3.6-flash")
+        self.assertIn("Routage direct", res2.fallback_note)
+        self.assertEqual(mock_client.models.generate_content.call_count, 3)
+        self.assertEqual(
+            mock_client.models.generate_content.call_args_list[2].kwargs["model"],
+            "gemini-3.6-flash",
+        )
+
+    def test_not_found_404_model_skipped_on_subsequent_calls(self) -> None:
+        engine = GeminiEngine("fake-key")
+        mock_client = MagicMock()
+        mock_resp_1 = SimpleNamespace(
+            text="Réponse secours 3.5.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=12,
+                candidates_token_count=4,
+                thoughts_token_count=0,
+            ),
+        )
+        mock_resp_2 = SimpleNamespace(
+            text="Deuxième réponse secours 3.5.",
+            usage_metadata=SimpleNamespace(
+                prompt_token_count=12,
+                candidates_token_count=4,
+                thoughts_token_count=0,
+            ),
+        )
+        mock_client.models.generate_content.side_effect = [
+            Exception("503 UNAVAILABLE: overloaded"),
+            Exception("404 model not found"),
+            mock_resp_1,
+            Exception("503 UNAVAILABLE: overloaded"),
+            mock_resp_2,
+        ]
+        engine._client = mock_client
+
+        mode_cfg = AppConfig().reformulate_mode
+        mode_cfg.model = "gemini-helium"
+        mode_cfg.power_level = "low"
+        res1 = engine.process_text("texte un", mode_cfg, "prompt", timeout_s=35)
+        self.assertEqual(res1.model, "gemini-3.5-flash")
+        self.assertEqual(mock_client.models.generate_content.call_count, 3)
+
+        engine._clear_model_cooldown("gemini-helium")
+        res2 = engine.process_text("texte deux", mode_cfg, "prompt", timeout_s=35)
+        self.assertEqual(res2.model, "gemini-3.5-flash")
+        self.assertEqual(mock_client.models.generate_content.call_count, 5)
+        called_models = [c.kwargs["model"] for c in mock_client.models.generate_content.call_args_list[3:]]
+        self.assertEqual(called_models, ["gemini-helium", "gemini-3.5-flash"])
+
+    def test_fast_mode_local_cache_and_reformulate_not_cached(self) -> None:
+        engine = GeminiEngine("fake-key")
+        mock_client = MagicMock()
+        mock_client.models.generate_content.side_effect = [
+            SimpleNamespace(
+                text="Bonjour",
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=10,
+                    candidates_token_count=2,
+                    thoughts_token_count=0,
+                ),
+            ),
+            SimpleNamespace(
+                text="Réécriture un.",
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=15,
+                    candidates_token_count=3,
+                    thoughts_token_count=0,
+                ),
+            ),
+            SimpleNamespace(
+                text="Réécriture deux.",
+                usage_metadata=SimpleNamespace(
+                    prompt_token_count=15,
+                    candidates_token_count=3,
+                    thoughts_token_count=0,
+                ),
+            ),
+        ]
+        engine._client = mock_client
+
+        fast_cfg = AppConfig().fast_mode
+        res_fast_1 = engine.process_text("  bonjour  ", fast_cfg, "prompt", timeout_s=12)
+        res_fast_2 = engine.process_text("\nbonjour\n", fast_cfg, "prompt", timeout_s=12)
+
+        self.assertEqual(res_fast_1.text, "  Bonjour  ")
+        self.assertEqual(res_fast_2.text, "\nBonjour\n")
+        self.assertEqual(res_fast_2.latency_ms, 0)
+        self.assertIn("Cache local", res_fast_2.fallback_note)
+        self.assertEqual(mock_client.models.generate_content.call_count, 1)
+
+        ref_cfg = AppConfig().reformulate_mode
+        res_ref_1 = engine.process_text("bonjour", ref_cfg, "prompt", timeout_s=35)
+        res_ref_2 = engine.process_text("bonjour", ref_cfg, "prompt", timeout_s=35)
+        self.assertEqual(res_ref_1.text, "Réécriture un.")
+        self.assertEqual(res_ref_2.text, "Réécriture deux.")
+        self.assertEqual(mock_client.models.generate_content.call_count, 3)
 
 
 class FakeOps:
