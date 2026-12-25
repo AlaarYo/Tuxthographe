@@ -1,0 +1,126 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.PROCESS_TEXT" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".TuxApplication"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Tuxthographe"
+        tools:targetApi="35">
+
+        <!-- Activité principale (4 onglets) -->
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Action sélection native #1 : correction rapide directe sur place (zéro permission) -->
+        <activity
+            android:name=".ui.ProcessTextFastActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/process_text_fast_label"
+            android:launchMode="standard"
+            android:theme="@style/Theme.Tuxthographe.Translucent">
+            <intent-filter android:priority="999">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Action sélection native #2 + Partage : choix du mode, du profil et aperçu -->
+        <activity
+            android:name=".ui.ProcessTextSheetActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:launchMode="standard"
+            android:theme="@style/Theme.Tuxthographe.Translucent"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter
+                android:label="@string/process_text_sheet_label"
+                android:priority="998">
+                <action android:name="android.intent.action.PROCESS_TEXT" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
+
+        <!-- Fenêtre rapide depuis la tuile des paramètres rapides (lit le presse-papier au focus) -->
+        <activity
+            android:name=".ui.QuickOverlayActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="standard"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Tuxthographe.Translucent"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- La bulle flottante (AccessibilityService) est déclarée uniquement dans src/bulle/AndroidManifest.xml -->
+
+        <!-- Tuile de réglages rapides -->
+        <service
+            android:name=".service.TuxQuickTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tux_professor"
+            android:label="@string/quick_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- Bonus optionnel : mini-clavier compagnon (désactivé par défaut) -->
+        <service
+            android:name=".ime.TuxQuickImeService"
+            android:exported="true"
+            android:label="@string/ime_label"
+            android:permission="android.permission.BIND_INPUT_METHOD">
+            <intent-filter>
+                <action android:name="android.view.InputMethod" />
+            </intent-filter>
+            <meta-data
+                android:name="android.view.im"
+                android:resource="@xml/tux_ime_method" />
+        </service>
+
+        <!-- FileProvider pour l'installation d'APK (auto-mise à jour Wi-Fi / GitHub) et exports -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_provider_paths" />
+        </provider>
+
+    </application>
+</manifest>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Tuxthographe" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/tux_amber_500</item>
+        <item name="colorOnPrimary">@color/tux_on_primary</item>
+        <item name="colorPrimaryContainer">@color/tux_amber_bg</item>
+        <item name="colorOnPrimaryContainer">@color/tux_amber_400</item>
+        <item name="colorSecondary">@color/tux_sky_400</item>
+        <item name="colorOnSecondary">@color/tux_slate_950</item>
+        <item name="colorSecondaryContainer">@color/tux_sky_bg</item>
+        <item name="colorOnSecondaryContainer">@color/tux_sky_400</item>
+        <item name="android:colorBackground">@color/tux_bg</item>
+        <item name="colorSurface">@color/tux_surface</item>
+        <item name="colorSurfaceVariant">@color/tux_surface_variant</item>
+        <item name="colorOnSurface">@color/tux_text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/tux_text_secondary</item>
+        <item name="colorOutline">@color/tux_outline</item>
+        <item name="android:statusBarColor">@color/tux_bg</item>
+        <item name="android:navigationBarColor">@color/tux_surface</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
+    <!-- Translucent overlay theme WITHOUT screenOrientation (safe on Android 8.0+ API 26). -->
+    <style name="Theme.Tuxthographe.Translucent" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/tux_amber_500</item>
+        <item name="colorOnPrimary">@color/tux_on_primary</item>
+        <item name="colorSecondary">@color/tux_sky_400</item>
+        <item name="colorSurface">@color/tux_surface</item>
+        <item name="colorSurfaceVariant">@color/tux_surface_variant</item>
+        <item name="colorOnSurface">@color/tux_text_primary</item>
+        <item name="colorOnSurfaceVariant">@color/tux_text_secondary</item>
+        <item name="colorOutline">@color/tux_outline</item>
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowContentOverlay">@null</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimEnabled">true</item>
+        <item name="android:backgroundDimAmount">0.45</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

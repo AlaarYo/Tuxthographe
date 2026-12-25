@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="256dp"
+    android:height="256dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+
+    <!-- Ombre douce au sol -->
+    <path
+        android:fillAlpha="0.18"
+        android:fillColor="#0F172A"
+        android:pathData="M18,234 a87,12 0 1,0 174,0 a87,12 0 1,0 -174,0" />
+
+    <!-- Aile gauche -->
+    <path
+        android:fillColor="#0D121E"
+        android:pathData="M46,112 C24,126 6,154 14,176 C20,188 34,178 42,154 C46,138 48,124 46,112 Z" />
+
+    <!-- Silhouette continue du corps & tête -->
+    <path
+        android:fillColor="#0D121E"
+        android:pathData="M104,14 C144,14 162,42 160,78 C159,98 178,124 176,162 C174,202 146,224 104,224 C62,224 34,202 32,162 C30,124 49,98 48,78 C46,42 64,14 104,14 Z" />
+
+    <!-- Ventre blanc -->
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M105,102 C140,102 158,130 157,164 C156,198 134,215 104,215 C74,215 52,198 51,164 C50,130 68,102 105,102 Z" />
+
+    <!-- Pattes ambre-or -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M68,203 C92,203 103,216 101,230 C99,238 81,239 68,239 C55,239 37,238 35,230 C33,216 44,203 68,203 Z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M140,203 C164,203 175,216 173,230 C171,238 153,239 140,239 C127,239 109,238 107,230 C105,216 116,203 140,203 Z" />
+
+    <!-- Baguette de professeur -->
+    <path
+        android:fillColor="#42200C"
+        android:pathData="M178,152 L187,157 L202,126 L193,121 Z" />
+    <path
+        android:fillColor="#B45309"
+        android:pathData="M193,121 L202,126 L244,42 L238,39 Z" />
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M194,121 L197,123 L240,40 L238,39 Z" />
+    <path
+        android:fillColor="#F8FAFC"
+        android:pathData="M238,39 L244,42 L248,33 L243,30 Z" />
+
+    <!-- Aile droite tendue tenant la baguette -->
+    <path
+        android:fillColor="#0D121E"
+        android:pathData="M158,114 C182,106 206,110 210,123 C213,135 198,144 166,146 C160,134 156,124 158,114 Z" />
+
+    <!-- Yeux expressifs -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M70,64 a16,18 0 1,0 32,0 a16,18 0 1,0 -32,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M110,65 a15.5,17 0 1,0 31,0 a15.5,17 0 1,0 -31,0" />
+    <path
+        android:fillColor="#0A0E16"
+        android:pathData="M86,67.5 a6,7.5 0 1,0 12,0 a6,7.5 0 1,0 -12,0" />
+    <path
+        android:fillColor="#0A0E16"
+        android:pathData="M123,68 a5.5,7 0 1,0 11,0 a5.5,7 0 1,0 -11,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M89,64.5 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M126,65.5 a2,2 0 1,0 4,0 a2,2 0 1,0 -4,0" />
+
+    <!-- Lunettes dorées -->
+    <path
+        android:fillAlpha="0.13"
+        android:fillColor="#38BDF8"
+        android:pathData="M64,62 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0"
+        android:strokeWidth="7.6"
+        android:strokeColor="#B45309" />
+    <path
+        android:fillAlpha="0.13"
+        android:fillColor="#38BDF8"
+        android:pathData="M108,63 a19,19 0 1,0 38,0 a19,19 0 1,0 -38,0"
+        android:strokeWidth="7.6"
+        android:strokeColor="#B45309" />
+    <path
+        android:pathData="M64,62 a20,20 0 1,0 40,0 a20,20 0 1,0 -40,0"
+        android:strokeWidth="5.4"
+        android:strokeColor="#FBBF24" />
+    <path
+        android:pathData="M108,63 a19,19 0 1,0 38,0 a19,19 0 1,0 -38,0"
+        android:strokeWidth="5.4"
+        android:strokeColor="#FBBF24" />
+    <path
+        android:pathData="M103,62 L109,62"
+        android:strokeWidth="7.6"
+        android:strokeColor="#B45309"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M103,62 L109,62"
+        android:strokeWidth="5.4"
+        android:strokeColor="#FBBF24"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M50,59 L65,62"
+        android:strokeWidth="5.4"
+        android:strokeColor="#B45309"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M50,59 L65,62"
+        android:strokeWidth="3.8"
+        android:strokeColor="#FBBF24"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M146,62 L159,59"
+        android:strokeWidth="5.4"
+        android:strokeColor="#B45309"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M146,62 L159,59"
+        android:strokeWidth="3.8"
+        android:strokeColor="#FBBF24"
+        android:strokeLineCap="round" />
+
+    <!-- Bec orange arrondi -->
+    <path
+        android:fillColor="#F97316"
+        android:pathData="M106,86 C122,86 136,94 135,101 C134,109 118,122 106,122 C94,122 78,109 77,101 C76,94 90,86 106,86 Z" />
+</vector>

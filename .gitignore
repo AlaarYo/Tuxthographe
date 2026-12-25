@@ -32,3 +32,12 @@ result-*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/dist/
+android/*.keystore
+android/*.jks
