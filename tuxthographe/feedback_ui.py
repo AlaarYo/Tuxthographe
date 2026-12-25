@@ -1,4 +1,4 @@
-"""Fenêtre rapide de retour de test (1-clic) et onglet Debug / Rapports pour Tuxthographe."""
+"""Fenêtre rapide de retour / diagnostic et vue Diagnostic & Rapports (sobre et accessible)."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tkinter as tk
 from pathlib import Path
+from tkinter import messagebox
 from typing import Callable, Optional
 
 import customtkinter as ctk
@@ -21,14 +22,7 @@ from tuxthographe.telemetry import (
     FeedbackReport,
     OperationTrace,
 )
-
-ACCENT_BLUE = "#38BDF8"
-ACCENT_GREEN = "#22C55E"
-ACCENT_AMBER = "#F59E0B"
-ACCENT_RED = "#EF4444"
-CARD_BG = "#18181B"
-CARD_BORDER = "#27272A"
-TEXT_MUTED = "#A1A1AA"
+from tuxthographe.theme import DARK_PALETTE, ThemePalette
 
 UI_FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 MONO_FONT = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
@@ -37,14 +31,20 @@ _CAT_LABEL_TO_ID = {label: cid for cid, label in FEEDBACK_CATEGORIES}
 _CAT_ID_TO_LABEL = dict(FEEDBACK_CATEGORIES)
 
 
-def _open_path_in_os(path: Path) -> None:
+def _open_path_in_os(path: Path) -> bool:
+    """Ouvre un fichier ou dossier dans l'OS sans lever d'exception."""
     try:
         if sys.platform == "win32":
             os.startfile(str(path))
         else:
-            subprocess.Popen(["xdg-open", str(path)])
+            subprocess.Popen(
+                ["xdg-open", str(path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        return True
     except Exception:
-        pass
+        return False
 
 
 def _apply_window_icon(win: tk.Misc, ico_path: Optional[Path] = None) -> None:
@@ -73,7 +73,7 @@ def _apply_window_icon(win: tk.Misc, ico_path: Optional[Path] = None) -> None:
 
 
 class FeedbackDialog(ctk.CTkToplevel):
-    """Fenêtre de signalement rapide de bug ou retour UX (ouverte en 1 clic gauche)."""
+    """Fenêtre de signalement rapide d'anomalie ou de retour d'ergonomie."""
 
     def __init__(
         self,
@@ -84,27 +84,29 @@ class FeedbackDialog(ctk.CTkToplevel):
         ico_path: Optional[Path] = None,
         on_open_main: Optional[Callable[[], None]] = None,
         on_submitted: Optional[Callable[[FeedbackReport, tuple[Path, Path]], None]] = None,
+        palette: Optional[ThemePalette] = None,
     ) -> None:
         super().__init__(master)
         self.controller = controller
+        self._palette: ThemePalette = palette or DARK_PALETTE
         self._snapshot = dict(active_window_snapshot or {})
         self._on_open_main = on_open_main
         self._on_submitted = on_submitted
         self._last_report_paths: Optional[tuple[Path, Path]] = None
         self._choice_to_trace_id: dict[str, str] = {}
 
-        self.title("Tuxthographe [TEST] — Retour rapide")
-        self.geometry("680x690")
+        self.title("Tuxthographe — Retour rapide")
+        self.geometry("700x700")
         self.minsize(580, 560)
+        self.configure(fg_color=self._palette.window_bg)
         self.attributes("-topmost", True)
-        self.after(200, lambda: self._safe_drop_topmost())
+        self.after(200, self._safe_drop_topmost)
         _apply_window_icon(self, ico_path)
 
-        # Logo CTkImage conservé sur l'instance
         self._logo_img = ctk.CTkImage(
             light_image=create_tux_icon(state="ready", size=64, show_status_dot=False),
             dark_image=create_tux_icon(state="ready", size=64, show_status_dot=False),
-            size=(32, 32),
+            size=(28, 28),
         )
 
         self._build_ui(linked_trace_id)
@@ -127,18 +129,19 @@ class FeedbackDialog(ctk.CTkToplevel):
             pass
 
     def _build_ui(self, initial_trace_id: str) -> None:
-        # ── En-tête ──────────────────────────────────────────────────────────
-        header = ctk.CTkFrame(self, fg_color=CARD_BG, corner_radius=0, height=58)
+        p = self._palette
+        header = ctk.CTkFrame(self, fg_color=p.sidebar_bg, corner_radius=0, height=56)
         header.pack(fill="x")
         header.pack_propagate(False)
 
         left = ctk.CTkFrame(header, fg_color="transparent")
-        left.pack(side="left", padx=16)
+        left.pack(side="left", padx=18)
         ctk.CTkLabel(left, image=self._logo_img, text="").pack(side="left", padx=(0, 10))
         ctk.CTkLabel(
             left,
-            text="Retour de test",
+            text="Retour rapide",
             font=ctk.CTkFont(family=UI_FONT, size=17, weight="bold"),
+            text_color=p.text_primary,
         ).pack(side="left")
 
         os_tag = "Windows" if sys.platform == "win32" else "Linux"
@@ -146,37 +149,74 @@ class FeedbackDialog(ctk.CTkToplevel):
         ctk.CTkLabel(
             header,
             text=f"{os_tag} · {prov_tag}",
-            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
-            text_color=ACCENT_BLUE,
+            font=ctk.CTkFont(family=UI_FONT, size=12),
+            text_color=p.text_muted,
         ).pack(side="right", padx=18)
 
-        body = ctk.CTkScrollableFrame(self, fg_color="transparent")
+        body = ctk.CTkScrollableFrame(self, fg_color=p.window_bg)
         body.pack(fill="both", expand=True, padx=14, pady=(10, 6))
 
-        # ── Catégorie & Gravité ──────────────────────────────────────────────
-        meta_card = ctk.CTkFrame(body, fg_color=CARD_BG, border_width=1, border_color=CARD_BORDER, corner_radius=10)
-        meta_card.pack(fill="x", pady=(0, 8))
+        # Catégorie & Gravité
+        meta_card = ctk.CTkFrame(
+            body,
+            fg_color=p.surface,
+            border_width=p.border_width,
+            border_color=p.border,
+            corner_radius=10,
+        )
+        meta_card.pack(fill="x", pady=(0, 10))
 
         row1 = ctk.CTkFrame(meta_card, fg_color="transparent")
-        row1.pack(fill="x", padx=12, pady=(10, 6))
-        ctk.CTkLabel(row1, text="Catégorie :", font=ctk.CTkFont(size=12, weight="bold")).pack(side="left", padx=(0, 8))
+        row1.pack(fill="x", padx=14, pady=(12, 6))
+        ctk.CTkLabel(
+            row1,
+            text="Catégorie",
+            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
+            text_color=p.text_primary,
+        ).pack(side="left", padx=(0, 8))
         self._cat_menu = ctk.CTkOptionMenu(
             row1,
             values=[lbl for _, lbl in FEEDBACK_CATEGORIES],
-            width=280,
+            width=260,
+            fg_color=p.btn_secondary_bg,
+            button_color=p.btn_secondary_bg,
+            button_hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            dropdown_fg_color=p.surface,
+            dropdown_text_color=p.text_primary,
         )
         self._cat_menu.set(_CAT_ID_TO_LABEL["app_bug"])
         self._cat_menu.pack(side="left")
 
-        ctk.CTkLabel(row1, text="Gravité :", font=ctk.CTkFont(size=12, weight="bold")).pack(side="left", padx=(16, 8))
-        self._sev_seg = ctk.CTkSegmentedButton(row1, values=FEEDBACK_SEVERITIES, height=28)
+        ctk.CTkLabel(
+            row1,
+            text="Gravité",
+            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
+            text_color=p.text_primary,
+        ).pack(side="left", padx=(16, 8))
+        self._sev_seg = ctk.CTkSegmentedButton(
+            row1,
+            values=FEEDBACK_SEVERITIES,
+            height=30,
+            fg_color=p.surface_alt,
+            selected_color=p.accent,
+            selected_hover_color=p.accent_hover,
+            unselected_color=p.btn_secondary_bg,
+            unselected_hover_color=p.btn_secondary_hover,
+            text_color=p.text_primary,
+        )
         self._sev_seg.set("Gênant")
         self._sev_seg.pack(side="left")
 
-        # ── Trace / Contexte lié ─────────────────────────────────────────────
+        # Trace / Contexte lié
         row2 = ctk.CTkFrame(meta_card, fg_color="transparent")
-        row2.pack(fill="x", padx=12, pady=(2, 10))
-        ctk.CTkLabel(row2, text="Contexte lié :", font=ctk.CTkFont(size=12, weight="bold")).pack(side="left", padx=(0, 8))
+        row2.pack(fill="x", padx=14, pady=(4, 12))
+        ctk.CTkLabel(
+            row2,
+            text="Contexte lié",
+            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
+            text_color=p.text_primary,
+        ).pack(side="left", padx=(0, 8))
 
         choices: list[str] = []
         self._choice_to_trace_id.clear()
@@ -184,7 +224,7 @@ class FeedbackDialog(ctk.CTkToplevel):
         initial_choice = ""
 
         for tr in recent_traces:
-            lbl = tr.short_summary + f" (#{tr.trace_id[:5]})"
+            lbl = f"{tr.short_summary} (#{tr.trace_id[:5]})"
             choices.append(lbl)
             self._choice_to_trace_id[lbl] = tr.trace_id
             if initial_trace_id and tr.trace_id == initial_trace_id:
@@ -192,132 +232,179 @@ class FeedbackDialog(ctk.CTkToplevel):
 
         snap_exe = str(self._snapshot.get("exe_name") or self._snapshot.get("wm_class") or "").strip()
         snap_title = str(self._snapshot.get("window_title") or "").strip()
-        snap_label = f"Fenêtre active : {snap_exe or '?'} — {snap_title[:42]}" if (snap_exe or snap_title) else "Fenêtre active capturée"
+        snap_label = (
+            f"Fenêtre active : {snap_exe or '?'} — {snap_title[:42]}"
+            if (snap_exe or snap_title)
+            else "Fenêtre active capturée"
+        )
         choices.append(snap_label)
         self._choice_to_trace_id[snap_label] = ""
 
-        general_label = "Retour général / UI Tuxthographe"
+        general_label = "Retour général / interface Tuxthographe"
         choices.append(general_label)
         self._choice_to_trace_id[general_label] = ""
 
         if not initial_choice:
-            if recent_traces and not initial_trace_id:
-                # Si la dernière trace est très récente ou si on vient du tray, propose la dernière trace
-                initial_choice = choices[0]
-            else:
-                initial_choice = snap_label
+            initial_choice = choices[0] if (recent_traces and not initial_trace_id) else snap_label
 
         self._context_menu = ctk.CTkOptionMenu(
             row2,
             values=choices,
-            width=460,
+            width=440,
             command=self._on_context_changed,
+            fg_color=p.btn_secondary_bg,
+            button_color=p.btn_secondary_bg,
+            button_hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            dropdown_fg_color=p.surface,
+            dropdown_text_color=p.text_primary,
         )
         self._context_menu.set(initial_choice)
         self._context_menu.pack(side="left", fill="x", expand=True)
 
-        # ── Aperçu des infos capturées ───────────────────────────────────────
-        preview_card = ctk.CTkFrame(body, fg_color="#111114", border_width=1, border_color=CARD_BORDER, corner_radius=10)
-        preview_card.pack(fill="x", pady=(0, 8))
+        # Aperçu des infos automatiques
+        preview_card = ctk.CTkFrame(
+            body,
+            fg_color=p.input_bg,
+            border_width=p.border_width,
+            border_color=p.border,
+            corner_radius=10,
+        )
+        preview_card.pack(fill="x", pady=(0, 10))
         ctk.CTkLabel(
             preview_card,
-            text="Infos automatiques jointes au rapport :",
-            font=ctk.CTkFont(size=11, weight="bold"),
-            text_color=TEXT_MUTED,
+            text="Informations jointes automatiquement",
+            font=ctk.CTkFont(family=UI_FONT, size=11, weight="bold"),
+            text_color=p.text_muted,
         ).pack(anchor="w", padx=12, pady=(8, 2))
         self._preview_text = ctk.CTkTextbox(
             preview_card,
-            height=92,
+            height=96,
             font=ctk.CTkFont(family=MONO_FONT, size=11),
             fg_color="transparent",
+            text_color=p.text_secondary,
         )
         self._preview_text.pack(fill="x", padx=10, pady=(0, 8))
         self._update_preview()
 
-        # ── Zone commentaire ─────────────────────────────────────────────────
+        # Commentaire
         ctk.CTkLabel(
             body,
-            text="Que s'est-il passé ? (Ctrl+Entrée pour enregistrer)",
-            font=ctk.CTkFont(size=12, weight="bold"),
-        ).pack(anchor="w", padx=2, pady=(2, 3))
-        self._comment_box = ctk.CTkTextbox(body, height=115, font=ctk.CTkFont(family=UI_FONT, size=13))
-        self._comment_box.pack(fill="x", pady=(0, 8))
+            text="Description du problème ou du retour (Ctrl+Entrée pour enregistrer)",
+            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
+            text_color=p.text_primary,
+        ).pack(anchor="w", padx=2, pady=(2, 4))
+        self._comment_box = ctk.CTkTextbox(
+            body,
+            height=115,
+            font=ctk.CTkFont(family=UI_FONT, size=13),
+            fg_color=p.input_bg,
+            text_color=p.text_primary,
+            border_width=p.border_width,
+            border_color=p.border,
+        )
+        self._comment_box.pack(fill="x", pady=(0, 10))
 
-        # ── Texte attendu (optionnel) ────────────────────────────────────────
+        # Texte attendu
         ctk.CTkLabel(
             body,
-            text="Texte attendu / souhaité (optionnel) :",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=TEXT_MUTED,
-        ).pack(anchor="w", padx=2, pady=(0, 3))
-        self._expected_box = ctk.CTkTextbox(body, height=62, font=ctk.CTkFont(family=UI_FONT, size=12))
-        self._expected_box.pack(fill="x", pady=(0, 8))
+            text="Résultat souhaité (optionnel)",
+            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
+            text_color=p.text_secondary,
+        ).pack(anchor="w", padx=2, pady=(0, 4))
+        self._expected_box = ctk.CTkTextbox(
+            body,
+            height=68,
+            font=ctk.CTkFont(family=UI_FONT, size=12),
+            fg_color=p.input_bg,
+            text_color=p.text_primary,
+            border_width=p.border_width,
+            border_color=p.border,
+        )
+        self._expected_box.pack(fill="x", pady=(0, 10))
 
-        # ── Options confidentialité ──────────────────────────────────────────
+        # Options de confidentialité
         self._include_texts_cb = ctk.CTkCheckBox(
             body,
             text="Inclure le texte original et le résultat corrigé",
+            text_color=p.text_primary,
+            fg_color=p.accent,
+            hover_color=p.accent_hover,
+            border_color=p.border_strong,
         )
         self._include_texts_cb.select()
-        self._include_texts_cb.pack(anchor="w", padx=4, pady=2)
+        self._include_texts_cb.pack(anchor="w", padx=4, pady=3)
 
         self._include_tech_cb = ctk.CTkCheckBox(
             body,
-            text="Inclure les infos techniques (appli, fenêtre, URL, profil, focus/UIA, prompt, timings)",
+            text="Inclure les informations techniques (application, fenêtre, URL, profil, focus, timings)",
+            text_color=p.text_primary,
+            fg_color=p.accent,
+            hover_color=p.accent_hover,
+            border_color=p.border_strong,
         )
         self._include_tech_cb.select()
-        self._include_tech_cb.pack(anchor="w", padx=4, pady=(2, 6))
+        self._include_tech_cb.pack(anchor="w", padx=4, pady=(3, 6))
 
-        self._status_lbl = ctk.CTkLabel(body, text="", font=ctk.CTkFont(size=12), text_color=ACCENT_GREEN, anchor="w")
+        self._status_lbl = ctk.CTkLabel(
+            body,
+            text="",
+            font=ctk.CTkFont(family=UI_FONT, size=12),
+            text_color=p.success_text,
+            anchor="w",
+        )
         self._status_lbl.pack(fill="x", padx=4, pady=(2, 2))
 
-        # ── Boutons d'action ─────────────────────────────────────────────────
-        footer = ctk.CTkFrame(self, fg_color=CARD_BG, corner_radius=0, height=56)
+        # Pied de fenêtre
+        footer = ctk.CTkFrame(self, fg_color=p.sidebar_bg, corner_radius=0, height=56)
         footer.pack(fill="x", side="bottom")
         footer.pack_propagate(False)
 
         self._save_btn = ctk.CTkButton(
             footer,
-            text="💾 Enregistrer le retour",
-            fg_color=ACCENT_GREEN,
-            hover_color="#16A34A",
-            text_color="#052E16",
-            font=ctk.CTkFont(size=13, weight="bold"),
-            height=34,
+            text="Enregistrer le retour",
+            fg_color=p.accent,
+            hover_color=p.accent_hover,
+            text_color=p.text_on_accent,
+            font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
+            height=36,
             command=self._submit,
         )
-        self._save_btn.pack(side="left", padx=(14, 8), pady=11)
+        self._save_btn.pack(side="left", padx=(14, 8), pady=10)
 
         self._open_report_btn = ctk.CTkButton(
             footer,
-            text="📄 Ouvrir le rapport",
-            fg_color="#27272A",
-            hover_color="#3F3F46",
-            height=34,
+            text="Ouvrir le rapport",
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            height=36,
             command=self._open_latest_report,
         )
-        self._open_report_btn.pack(side="left", padx=(0, 8), pady=11)
+        self._open_report_btn.pack(side="left", padx=(0, 8), pady=10)
 
         if self._on_open_main is not None:
             ctk.CTkButton(
                 footer,
-                text="⚙️ Paramètres",
-                fg_color="#27272A",
-                hover_color="#3F3F46",
-                width=116,
-                height=34,
+                text="Paramètres",
+                fg_color=p.btn_secondary_bg,
+                hover_color=p.btn_secondary_hover,
+                text_color=p.btn_secondary_text,
+                width=110,
+                height=36,
                 command=self._open_main_and_close,
-            ).pack(side="left", pady=11)
+            ).pack(side="left", pady=10)
 
         ctk.CTkButton(
             footer,
             text="Fermer",
-            fg_color="#27272A",
-            hover_color="#3F3F46",
-            width=82,
-            height=34,
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            width=86,
+            height=36,
             command=self.destroy,
-        ).pack(side="right", padx=14, pady=11)
+        ).pack(side="right", padx=14, pady=10)
 
     def _on_context_changed(self, _value: str) -> None:
         self._update_preview()
@@ -355,9 +442,9 @@ class FeedbackDialog(ctk.CTkToplevel):
                 f"Profil : {self._snapshot.get('profile_label') or '-'} ({self._snapshot.get('profile_id') or '-'})"
             )
             if self._snapshot.get("used_last_external_window"):
-                lines.append("Source : Dernière fenêtre active mémorisée avant le clic tray")
+                lines.append("Source : Dernière fenêtre active mémorisée avant le clic")
         else:
-            lines.append("Aucun contexte applicatif spécifique — le rapport contiendra la config & l'environnement.")
+            lines.append("Aucun contexte applicatif spécifique — le rapport inclura la configuration et l'environnement.")
 
         self._preview_text.configure(state="normal")
         self._preview_text.delete("1.0", "end")
@@ -369,8 +456,8 @@ class FeedbackDialog(ctk.CTkToplevel):
         expected = self._expected_box.get("1.0", "end-1c").strip()
         if not comment and not expected:
             self._status_lbl.configure(
-                text="Écris quelques mots pour décrire le problème (ou un texte attendu).",
-                text_color=ACCENT_AMBER,
+                text="! Décris brièvement le problème ou saisis un résultat souhaité.",
+                text_color=self._palette.warning_text,
             )
             return
 
@@ -393,8 +480,8 @@ class FeedbackDialog(ctk.CTkToplevel):
         paths = self.controller.export_debug_reports()
         self._last_report_paths = paths
         self._status_lbl.configure(
-            text=f"Retour #{report.report_id[:6]} enregistré et rapport mis à jour ✅ ({paths[0].name})",
-            text_color=ACCENT_GREEN,
+            text=f"✓ Retour #{report.report_id[:6]} enregistré ({paths[0].name})",
+            text_color=self._palette.success_text,
         )
         self._comment_box.delete("1.0", "end")
         self._expected_box.delete("1.0", "end")
@@ -404,7 +491,11 @@ class FeedbackDialog(ctk.CTkToplevel):
     def _open_latest_report(self) -> None:
         if self._last_report_paths is None:
             self._last_report_paths = self.controller.export_debug_reports()
-        _open_path_in_os(self._last_report_paths[0])
+        if not _open_path_in_os(self._last_report_paths[0]):
+            self._status_lbl.configure(
+                text="! Impossible d'ouvrir le fichier rapport.",
+                text_color=self._palette.warning_text,
+            )
 
     def _open_main_and_close(self) -> None:
         cb = self._on_open_main
@@ -414,7 +505,7 @@ class FeedbackDialog(ctk.CTkToplevel):
 
 
 class DebugReportsTab:
-    """Construit et rafraîchit l'onglet 🧪 Retours & Debug."""
+    """Construit et rafraîchit la vue Diagnostic et retours (sobre et accessible)."""
 
     def __init__(
         self,
@@ -424,6 +515,7 @@ class DebugReportsTab:
         on_export_reports: Callable[[], tuple[Path, Path]],
         on_copy_text: Callable[[str], None],
         on_status: Callable[[str, str], None],
+        palette: Optional[ThemePalette] = None,
     ) -> None:
         self.parent = parent
         self.controller = controller
@@ -431,34 +523,47 @@ class DebugReportsTab:
         self._on_export_reports = on_export_reports
         self._on_copy_text = on_copy_text
         self._on_status = on_status
+        self._palette: ThemePalette = palette or DARK_PALETTE
         self._last_md_path: Optional[Path] = None
+        self._wl_snippets: dict[str, str] = {}
 
         self._build()
         self.refresh()
 
+    def apply_theme(self, palette: ThemePalette) -> None:
+        """Reconstruit les composants thématisés avec la nouvelle palette."""
+        self._palette = palette
+        for child in self.parent.winfo_children():
+            child.destroy()
+        self._build()
+        self.refresh()
+
     def _build(self) -> None:
+        p = self._palette
+
         # Carte diagnostic système
         self._diag_card = ctk.CTkFrame(
             self.parent,
-            fg_color=CARD_BG,
-            border_width=1,
-            border_color=CARD_BORDER,
-            corner_radius=12,
+            fg_color=p.surface,
+            border_width=p.border_width,
+            border_color=p.border,
+            corner_radius=10,
         )
-        self._diag_card.pack(fill="x", padx=8, pady=(6, 8))
+        self._diag_card.pack(fill="x", padx=4, pady=(4, 10))
 
         diag_top = ctk.CTkFrame(self._diag_card, fg_color="transparent")
-        diag_top.pack(fill="x", padx=14, pady=(10, 2))
+        diag_top.pack(fill="x", padx=16, pady=(12, 2))
         ctk.CTkLabel(
             diag_top,
-            text="🧪 Diagnostic environnement & Mode Test",
-            font=ctk.CTkFont(size=14, weight="bold"),
+            text="Environnement et diagnostic",
+            font=ctk.CTkFont(family=UI_FONT, size=14, weight="bold"),
+            text_color=p.text_primary,
         ).pack(side="left")
         self._counts_lbl = ctk.CTkLabel(
             diag_top,
             text="",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            text_color=ACCENT_BLUE,
+            font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
+            text_color=p.accent_text,
         )
         self._counts_lbl.pack(side="right")
 
@@ -466,135 +571,212 @@ class DebugReportsTab:
             self._diag_card,
             text="",
             font=ctk.CTkFont(family=MONO_FONT, size=11),
-            text_color=TEXT_MUTED,
+            text_color=p.text_secondary,
             justify="left",
             anchor="w",
         )
-        self._env_lbl.pack(fill="x", padx=14, pady=(2, 10))
+        self._env_lbl.pack(fill="x", padx=16, pady=(4, 12))
 
         # Barre d'actions
         bar = ctk.CTkFrame(self.parent, fg_color="transparent")
-        bar.pack(fill="x", padx=8, pady=(0, 8))
+        bar.pack(fill="x", padx=4, pady=(0, 10))
 
         ctk.CTkButton(
             bar,
-            text="🐛 Nouveau retour",
-            fg_color="#B45309",
-            hover_color="#92400E",
-            height=32,
+            text="Nouveau retour",
+            fg_color=p.accent,
+            hover_color=p.accent_hover,
+            text_color=p.text_on_accent,
+            height=34,
             command=lambda: self._on_new_feedback(""),
         ).pack(side="left", padx=(0, 6))
 
         ctk.CTkButton(
             bar,
-            text="📦 Exporter rapport (.md + .json)",
-            fg_color=ACCENT_GREEN,
-            hover_color="#16A34A",
-            text_color="#052E16",
-            font=ctk.CTkFont(size=12, weight="bold"),
-            height=32,
+            text="Exporter (.md + .json)",
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            height=34,
             command=self._handle_export,
         ).pack(side="left", padx=(0, 6))
 
         ctk.CTkButton(
             bar,
-            text="📂 Dossier rapports",
-            fg_color="#27272A",
-            hover_color="#3F3F46",
-            height=32,
+            text="Dossier rapports",
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            height=34,
             command=self._open_reports_folder,
         ).pack(side="left", padx=(0, 6))
 
         ctk.CTkButton(
             bar,
-            text="📋 Copier chemin",
-            fg_color="#27272A",
-            hover_color="#3F3F46",
-            height=32,
+            text="Copier le chemin",
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            height=34,
             command=self._copy_report_path,
         ).pack(side="left", padx=(0, 6))
 
         ctk.CTkButton(
             bar,
-            text="🗑️ Vider",
-            width=78,
-            fg_color="#7F1D1D",
-            hover_color="#991B1B",
-            height=32,
+            text="Effacer les données",
+            fg_color=p.danger_btn_bg,
+            hover_color=p.danger_btn_hover,
+            text_color=p.danger_btn_text,
+            height=34,
             command=self._clear_data,
         ).pack(side="right")
 
-        # Snippets Wayland (affiché uniquement sous Linux Wayland)
+        # Snippets Wayland (affichés uniquement sous Linux Wayland)
+        self._wl_box: Optional[ctk.CTkTextbox] = None
         plat = platform_ops.get_platform_diagnostics()
         if plat.get("os") == "linux" and plat.get("session_type") == "wayland":
             wl_card = ctk.CTkFrame(
                 self.parent,
-                fg_color="#0F172A",
-                border_width=1,
-                border_color="#1E3A5F",
+                fg_color=p.surface,
+                border_width=p.border_width,
+                border_color=p.border_strong,
                 corner_radius=10,
             )
-            wl_card.pack(fill="x", padx=8, pady=(0, 8))
+            wl_card.pack(fill="x", padx=4, pady=(0, 10))
+            wl_top = ctk.CTkFrame(wl_card, fg_color="transparent")
+            wl_top.pack(fill="x", padx=14, pady=(10, 6))
             ctk.CTkLabel(
-                wl_card,
-                text=f"Raccourcis globaux Wayland ({plat.get('compositor', 'wayland')}) — à copier dans la config compositeur :",
-                font=ctk.CTkFont(size=12, weight="bold"),
-                text_color=ACCENT_BLUE,
-            ).pack(anchor="w", padx=12, pady=(8, 4))
-            snippets = platform_ops.get_wayland_hotkey_snippets(
+                wl_top,
+                text="Raccourcis globaux Wayland",
+                font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
+                text_color=p.text_primary,
+            ).pack(side="left")
+
+            self._wl_snippets = platform_ops.get_wayland_hotkey_snippets(
                 self.controller.config.fast_mode.hotkey,
                 self.controller.config.reformulate_mode.hotkey,
                 self.controller.config.feedback_hotkey,
             )
             comp = str(plat.get("compositor", "")).lower()
-            default_key = next((k for k in snippets if comp in k.lower()), next(iter(snippets)))
-            self._wl_box = ctk.CTkTextbox(wl_card, height=68, font=ctk.CTkFont(family=MONO_FONT, size=11))
-            self._wl_box.pack(fill="x", padx=12, pady=(0, 8))
-            self._wl_box.insert("1.0", snippets[default_key])
-            self._wl_box.configure(state="disabled")
+            default_key = next(
+                (k for k in self._wl_snippets if comp and comp in k.lower()),
+                next(iter(self._wl_snippets)),
+            )
 
-        # Vue à deux colonnes : Retours enregistrés & Traces techniques récentes
+            ctk.CTkButton(
+                wl_top,
+                text="Copier la configuration",
+                height=28,
+                fg_color=p.btn_secondary_bg,
+                hover_color=p.btn_secondary_hover,
+                text_color=p.btn_secondary_text,
+                command=self._copy_wayland_snippet,
+            ).pack(side="right", padx=(8, 0))
+
+            self._wl_menu = ctk.CTkOptionMenu(
+                wl_top,
+                values=list(self._wl_snippets.keys()),
+                command=self._on_wayland_compositor_changed,
+                width=260,
+                height=28,
+                fg_color=p.btn_secondary_bg,
+                button_color=p.btn_secondary_bg,
+                button_hover_color=p.btn_secondary_hover,
+                text_color=p.btn_secondary_text,
+                dropdown_fg_color=p.surface,
+                dropdown_text_color=p.text_primary,
+            )
+            self._wl_menu.set(default_key)
+            self._wl_menu.pack(side="right")
+
+            self._wl_box = ctk.CTkTextbox(
+                wl_card,
+                height=78,
+                font=ctk.CTkFont(family=MONO_FONT, size=11),
+                fg_color=p.input_bg,
+                text_color=p.text_primary,
+                border_width=p.border_width,
+                border_color=p.border,
+            )
+            self._wl_box.pack(fill="x", padx=14, pady=(0, 12))
+            self._on_wayland_compositor_changed(default_key)
+
+        # Deux colonnes : Retours enregistrés & Traces récentes
         split = ctk.CTkFrame(self.parent, fg_color="transparent")
         split.pack(fill="both", expand=True, padx=4, pady=(0, 4))
         split.grid_columnconfigure((0, 1), weight=1)
-        split.grid_rowconfigure(1, weight=1)
 
-        ctk.CTkLabel(split, text="Retours utilisateur", font=ctk.CTkFont(size=13, weight="bold")).grid(
-            row=0, column=0, sticky="w", padx=8, pady=(0, 4)
-        )
-        ctk.CTkLabel(split, text="Dernières traces techniques (erreurs incluses)", font=ctk.CTkFont(size=13, weight="bold")).grid(
-            row=0, column=1, sticky="w", padx=8, pady=(0, 4)
-        )
+        ctk.CTkLabel(
+            split,
+            text="Retours enregistrés",
+            font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
+            text_color=p.text_primary,
+        ).grid(row=0, column=0, sticky="w", padx=4, pady=(0, 6))
+        ctk.CTkLabel(
+            split,
+            text="Dernières traces techniques",
+            font=ctk.CTkFont(family=UI_FONT, size=13, weight="bold"),
+            text_color=p.text_primary,
+        ).grid(row=0, column=1, sticky="w", padx=4, pady=(0, 6))
 
-        self._fb_scroll = ctk.CTkScrollableFrame(split, fg_color="transparent")
-        self._fb_scroll.grid(row=1, column=0, sticky="nsew", padx=(0, 4))
+        self._fb_container = ctk.CTkFrame(split, fg_color="transparent")
+        self._fb_container.grid(row=1, column=0, sticky="nsew", padx=(0, 6))
 
-        self._trace_scroll = ctk.CTkScrollableFrame(split, fg_color="transparent")
-        self._trace_scroll.grid(row=1, column=1, sticky="nsew", padx=(4, 0))
+        self._trace_container = ctk.CTkFrame(split, fg_color="transparent")
+        self._trace_container.grid(row=1, column=1, sticky="nsew", padx=(6, 0))
+
+    def _on_wayland_compositor_changed(self, key: str) -> None:
+        if self._wl_box is None:
+            return
+        snippet = self._wl_snippets.get(key, "")
+        self._wl_box.configure(state="normal")
+        self._wl_box.delete("1.0", "end")
+        self._wl_box.insert("1.0", snippet)
+        self._wl_box.configure(state="disabled")
+
+    def _copy_wayland_snippet(self) -> None:
+        if self._wl_box is None:
+            return
+        text = self._wl_box.get("1.0", "end-1c")
+        if text.strip():
+            self._on_copy_text(text)
+            self._on_status("Configuration Wayland copiée.", self._palette.success_text)
 
     def _handle_export(self) -> None:
         md_path, json_path = self._on_export_reports()
         self._last_md_path = md_path
-        self._on_status(f"Rapport exporté : {md_path.name} + {json_path.name}", ACCENT_GREEN)
+        self._on_status(f"Rapport exporté : {md_path.name} + {json_path.name}", self._palette.success_text)
 
     def _open_reports_folder(self) -> None:
         folder = self.controller.telemetry.storage_dir
         folder.mkdir(parents=True, exist_ok=True)
-        _open_path_in_os(folder)
+        if not _open_path_in_os(folder):
+            self._on_status("Impossible d'ouvrir le dossier des rapports.", self._palette.warning_text)
 
     def _copy_report_path(self) -> None:
         if self._last_md_path is None:
             md_path, _ = self._on_export_reports()
             self._last_md_path = md_path
         self._on_copy_text(str(self._last_md_path))
-        self._on_status(f"Chemin copié : {self._last_md_path}", ACCENT_BLUE)
+        self._on_status(f"Chemin copié : {self._last_md_path}", self._palette.accent_text)
 
     def _clear_data(self) -> None:
+        stats = self.controller.telemetry.get_summary_stats()
+        if stats["feedbacks"] == 0 and stats["traces"] == 0:
+            self._on_status("Aucune donnée de diagnostic à effacer.", self._palette.text_muted)
+            return
+        confirmed = messagebox.askyesno(
+            "Effacer les données de diagnostic",
+            f"Supprimer définitivement {stats['feedbacks']} retour(s) et {stats['traces']} trace(s) technique(s) ?",
+        )
+        if not confirmed:
+            return
         self.controller.telemetry.clear_test_data()
         self.refresh()
-        self._on_status("Données de test effacées.", ACCENT_GREEN)
+        self._on_status("Données de diagnostic effacées.", self._palette.success_text)
 
     def refresh(self) -> None:
+        p = self._palette
         env = self.controller.telemetry.collect_environment_snapshot(
             config=self.controller.config,
             ops_module=self.controller._ops,
@@ -610,99 +792,137 @@ class DebugReportsTab:
         os_str = plat.get("pretty_name") or plat.get("platform") or plat.get("os")
         env_text = (
             f"OS : {os_str}  |  Session : {plat.get('session_type')} ({plat.get('compositor')})\n"
-            f"I/O : {plat.get('clipboard_backend')} / {plat.get('key_backend')}  |  "
-            f"LLM actif : {cfg.get('active_provider')}  |  Dossier : {self.controller.telemetry.storage_dir}"
+            f"Entrées/sorties : {plat.get('clipboard_backend')} / {plat.get('key_backend')}  |  "
+            f"Fournisseur : {cfg.get('active_provider')}\n"
+            f"Dossier : {self.controller.telemetry.storage_dir}"
         )
         self._env_lbl.configure(text=env_text)
 
-        # Liste retours
-        for child in self._fb_scroll.winfo_children():
+        for child in self._fb_container.winfo_children():
             child.destroy()
         feedbacks = self.controller.telemetry.get_feedbacks()
         if not feedbacks:
             ctk.CTkLabel(
-                self._fb_scroll,
-                text="Aucun retour encore.\nClique gauche sur Tux dans la barre ou appuie sur le raccourci Retour.",
-                font=ctk.CTkFont(size=12),
-                text_color=TEXT_MUTED,
-                justify="center",
-            ).pack(pady=30)
+                self._fb_container,
+                text="Aucun retour enregistré.\nClique sur Nouveau retour pour documenter une anomalie.",
+                font=ctk.CTkFont(family=UI_FONT, size=12),
+                text_color=p.text_muted,
+                justify="left",
+                anchor="w",
+            ).pack(fill="x", padx=4, pady=12)
         else:
             for fb in feedbacks[:30]:
                 self._render_feedback_card(fb)
 
-        # Liste traces
-        for child in self._trace_scroll.winfo_children():
+        for child in self._trace_container.winfo_children():
             child.destroy()
         traces = self.controller.telemetry.get_recent_traces(30)
         if not traces:
             ctk.CTkLabel(
-                self._trace_scroll,
+                self._trace_container,
                 text="Aucune trace technique enregistrée.",
-                font=ctk.CTkFont(size=12),
-                text_color=TEXT_MUTED,
-            ).pack(pady=30)
+                font=ctk.CTkFont(family=UI_FONT, size=12),
+                text_color=p.text_muted,
+                anchor="w",
+            ).pack(fill="x", padx=4, pady=12)
         else:
             for tr in traces:
                 self._render_trace_card(tr)
 
     def _render_feedback_card(self, fb: FeedbackReport) -> None:
-        card = ctk.CTkFrame(self._fb_scroll, fg_color=CARD_BG, border_width=1, border_color=CARD_BORDER, corner_radius=8)
-        card.pack(fill="x", padx=2, pady=4)
-        sev_color = ACCENT_RED if fb.severity == "Bloquant" else ACCENT_AMBER if fb.severity == "Gênant" else TEXT_MUTED
+        p = self._palette
+        card = ctk.CTkFrame(
+            self._fb_container,
+            fg_color=p.surface,
+            border_width=p.border_width,
+            border_color=p.border,
+            corner_radius=8,
+        )
+        card.pack(fill="x", pady=4)
+        if fb.severity == "Bloquant":
+            sev_color = p.danger_text
+            sev_mark = "✕"
+        elif fb.severity == "Gênant":
+            sev_color = p.warning_text
+            sev_mark = "!"
+        else:
+            sev_color = p.text_muted
+            sev_mark = "i"
         ctk.CTkLabel(
             card,
-            text=f"{fb.category_label} · {fb.severity}",
-            font=ctk.CTkFont(size=11, weight="bold"),
+            text=f"{sev_mark} {fb.category_label} · {fb.severity}",
+            font=ctk.CTkFont(family=UI_FONT, size=11, weight="bold"),
             text_color=sev_color,
-        ).pack(anchor="w", padx=10, pady=(6, 1))
+        ).pack(anchor="w", padx=12, pady=(8, 1))
         ctk.CTkLabel(
             card,
             text=fb.local_datetime + (f" · trace {fb.linked_trace_id[:5]}" if fb.linked_trace_id else ""),
-            font=ctk.CTkFont(size=10),
-            text_color=TEXT_MUTED,
-        ).pack(anchor="w", padx=10)
+            font=ctk.CTkFont(family=UI_FONT, size=10),
+            text_color=p.text_muted,
+        ).pack(anchor="w", padx=12)
         ctk.CTkLabel(
             card,
-            text=(fb.comment or fb.expected_text)[:220],
-            font=ctk.CTkFont(size=12),
-            wraplength=340,
+            text=(fb.comment or fb.expected_text)[:240],
+            font=ctk.CTkFont(family=UI_FONT, size=12),
+            text_color=p.text_primary,
+            wraplength=300,
             justify="left",
             anchor="w",
-        ).pack(fill="x", padx=10, pady=(4, 8))
+        ).pack(fill="x", padx=12, pady=(4, 10))
 
     def _render_trace_card(self, tr: OperationTrace) -> None:
-        border_col = "#7F1D1D" if tr.is_anomaly else CARD_BORDER
-        card = ctk.CTkFrame(self._trace_scroll, fg_color=CARD_BG, border_width=1, border_color=border_col, corner_radius=8)
-        card.pack(fill="x", padx=2, pady=3)
+        p = self._palette
+        border_col = p.danger_text if tr.is_anomaly else p.border
+        card = ctk.CTkFrame(
+            self._trace_container,
+            fg_color=p.surface,
+            border_width=p.border_width,
+            border_color=border_col,
+            corner_radius=8,
+        )
+        card.pack(fill="x", pady=4)
         top = ctk.CTkFrame(card, fg_color="transparent")
-        top.pack(fill="x", padx=10, pady=(6, 2))
-        status_col = ACCENT_RED if tr.is_anomaly else ACCENT_GREEN if tr.outcome in ("success", "unchanged", "pasted_on_return") else ACCENT_AMBER
+        top.pack(fill="x", padx=12, pady=(8, 2))
+        if tr.is_anomaly:
+            status_col = p.danger_text
+            mark = "✕"
+        elif tr.outcome in ("success", "unchanged", "pasted_on_return"):
+            status_col = p.success_text
+            mark = "✓"
+        else:
+            status_col = p.warning_text
+            mark = "!"
         app = tr.exe_name or tr.wm_class or tr.event_type
         hhmmss = tr.local_time.split(" ")[-1] if tr.local_time else ""
         ctk.CTkLabel(
             top,
-            text=f"{hhmmss} · {app} · {tr.outcome}",
-            font=ctk.CTkFont(size=11, weight="bold"),
+            text=f"{mark} {hhmmss} · {app} · {tr.outcome}",
+            font=ctk.CTkFont(family=UI_FONT, size=11, weight="bold"),
             text_color=status_col,
         ).pack(side="left")
         ctk.CTkButton(
             top,
-            text="🐛",
-            width=30,
-            height=22,
-            fg_color="#27272A",
-            hover_color="#B45309",
+            text="Signaler",
+            width=72,
+            height=24,
+            font=ctk.CTkFont(family=UI_FONT, size=11),
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
             command=lambda tid=tr.trace_id: self._on_new_feedback(tid),
         ).pack(side="right")
 
-        detail = tr.error_friendly or tr.toast_message or f"{tr.provider}/{tr.actual_model or tr.requested_model} · {tr.timings_ms.get('llm_ms', 0)} ms"
+        detail = (
+            tr.error_friendly
+            or tr.toast_message
+            or f"{tr.provider}/{tr.actual_model or tr.requested_model} · {tr.timings_ms.get('llm_ms', 0)} ms"
+        )
         ctk.CTkLabel(
             card,
-            text=detail[:160],
-            font=ctk.CTkFont(size=11),
-            text_color=TEXT_MUTED,
-            wraplength=340,
+            text=detail[:180],
+            font=ctk.CTkFont(family=UI_FONT, size=11),
+            text_color=p.text_secondary,
+            wraplength=300,
             justify="left",
             anchor="w",
-        ).pack(fill="x", padx=10, pady=(0, 6))
+        ).pack(fill="x", padx=12, pady=(0, 8))

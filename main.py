@@ -1,4 +1,4 @@
-"""Point d'entrée principal de Tuxthographe v0.3-test (Windows 11 / Linux NixOS)."""
+"""Point d'entrée principal de Tuxthographe v0.4.0 (Windows 11 / Linux NixOS)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import sys
 import tkinter as tk
 from tkinter import messagebox
 
-from tuxthographe import platform_ops
+from tuxthographe import __version__, platform_ops
 from tuxthographe.config import get_config_path, load_config, save_config
 from tuxthographe.controller import TuxthographeController
 from tuxthographe.telemetry import TelemetryManager
@@ -44,7 +44,12 @@ def _notify_already_running() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Tuxthographe — Correcteur IA multi-OS (mode test)")
+    parser = argparse.ArgumentParser(description="Tuxthographe — Assistant de correction et reformulation IA")
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"Tuxthographe {__version__}",
+    )
     parser.add_argument(
         "--minimized",
         action="store_true",

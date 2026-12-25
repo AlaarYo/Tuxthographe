@@ -7,6 +7,8 @@ import sys
 import tkinter as tk
 from ctypes import wintypes
 
+from tuxthographe.theme import DARK_PALETTE, ThemePalette
+
 GWL_EXSTYLE = -20
 WS_EX_TRANSPARENT = 0x00000020
 WS_EX_TOOLWINDOW = 0x00000080
@@ -114,56 +116,108 @@ def _get_work_area(master: tk.Misc | None = None) -> tuple[int, int, int, int]:
 
 
 class StatusToast:
-    """Bulle d'état purement informative en bas à droite de l'écran."""
+    """Bulle d'état purement informative en bas à droite de l'écran (accessible WCAG)."""
 
-    COLORS = {
-        "working": ("#38BDF8", "#0F172A", "#1E3A5F"),  # cyan accent
-        "success": ("#22C55E", "#101614", "#1F4D36"),  # green accent
-        "info": ("#A1A1AA", "#18181B", "#3F3F46"),     # neutral
-        "warning": ("#F59E0B", "#1A1610", "#6B4F14"),  # amber
-        "error": ("#EF4444", "#1C1214", "#6B242B"),    # red
+    SYMBOLS = {
+        "working": "…",
+        "success": "✓",
+        "info": "i",
+        "warning": "!",
+        "error": "✕",
     }
 
-    def __init__(self, master: tk.Misc) -> None:
+    COLORS = {
+        "working": ("#93C5FD", "#172554", "#3B82F6"),
+        "success": ("#4ADE80", "#0F291A", "#22C55E"),
+        "info": ("#CBD5E1", "#1C2026", "#475569"),
+        "warning": ("#FCD34D", "#332205", "#D97706"),
+        "error": ("#FCA5A5", "#3A1216", "#DC2626"),
+    }
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        palette: ThemePalette | None = None,
+        ui_scale: float = 1.0,
+        duration_scale: float = 1.0,
+    ) -> None:
         self._master = master
         self._after_id: str | None = None
+        self._palette: ThemePalette = palette or DARK_PALETTE
+        self._ui_scale = max(0.85, min(1.5, float(ui_scale)))
+        self._duration_scale = max(0.75, min(3.0, float(duration_scale)))
         self._win = tk.Toplevel(master)
         self._win.withdraw()
         self._win.overrideredirect(True)
         self._win.attributes("-topmost", True)
         try:
-            self._win.attributes("-alpha", 0.95)
+            self._win.attributes("-alpha", 0.97)
         except Exception:
             pass
 
-        self._border = tk.Frame(self._win, bg="#3F3F46", bd=0, highlightthickness=0)
+        font_sz = max(10, round(10.5 * self._ui_scale))
+        sym_sz = max(10, round(11 * self._ui_scale))
+        pad_x = max(12, round(14 * self._ui_scale))
+        pad_y = max(8, round(9 * self._ui_scale))
+
+        self._border = tk.Frame(self._win, bg=self._palette.border_strong, bd=0, highlightthickness=0)
         self._border.pack(fill="both", expand=True)
 
-        self._inner = tk.Frame(self._border, bg="#18181B", padx=14, pady=9)
-        self._inner.pack(fill="both", expand=True, padx=1, pady=1)
+        self._inner = tk.Frame(self._border, bg=self._palette.surface, padx=pad_x, pady=pad_y)
+        self._inner.pack(
+            fill="both",
+            expand=True,
+            padx=self._palette.border_width,
+            pady=self._palette.border_width,
+        )
 
         self._dot = tk.Label(
             self._inner,
-            text="●",
-            font=(_TOAST_FONT, 10, "bold"),
-            fg="#22C55E",
-            bg="#18181B",
+            text="i",
+            font=(_TOAST_FONT, sym_sz, "bold"),
+            fg=self._palette.text_primary,
+            bg=self._palette.surface,
+            width=2,
         )
-        self._dot.pack(side="left", padx=(0, 8))
+        self._dot.pack(side="left", padx=(0, 6))
 
         self._label = tk.Label(
             self._inner,
             text="",
-            font=(_TOAST_FONT, 10),
-            fg="#F4F4F5",
-            bg="#18181B",
+            font=(_TOAST_FONT, font_sz),
+            fg=self._palette.text_primary,
+            bg=self._palette.surface,
             justify="left",
-            wraplength=340,
+            wraplength=max(320, round(380 * self._ui_scale)),
         )
         self._label.pack(side="left")
 
         self._win.update_idletasks()
         _apply_no_activate_clickthrough(self._win)
+
+    def apply_theme(
+        self,
+        palette: ThemePalette,
+        ui_scale: float = 1.0,
+        duration_scale: float = 1.0,
+    ) -> None:
+        self._palette = palette
+        self._ui_scale = max(0.85, min(1.5, float(ui_scale)))
+        self._duration_scale = max(0.75, min(3.0, float(duration_scale)))
+        font_sz = max(10, round(10.5 * self._ui_scale))
+        sym_sz = max(10, round(11 * self._ui_scale))
+        pad_x = max(12, round(14 * self._ui_scale))
+        pad_y = max(8, round(9 * self._ui_scale))
+        try:
+            self._inner.pack_configure(padx=palette.border_width, pady=palette.border_width)
+            self._inner.configure(padx=pad_x, pady=pad_y)
+            self._dot.configure(font=(_TOAST_FONT, sym_sz, "bold"))
+            self._label.configure(
+                font=(_TOAST_FONT, font_sz),
+                wraplength=max(320, round(380 * self._ui_scale)),
+            )
+        except Exception:
+            pass
 
     def show(self, message: str, kind: str = "info", duration_ms: int | None = None) -> None:
         if self._after_id is not None:
@@ -173,21 +227,26 @@ class StatusToast:
                 pass
             self._after_id = None
 
-        accent, bg, border = self.COLORS.get(kind, self.COLORS["info"])
+        style = self._palette.toast_styles.get(kind) or self._palette.toast_styles["info"]
+        accent, bg, border, fg = style
+        symbol = self.SYMBOLS.get(kind, "i")
         self._win.withdraw()
         self._win.geometry("")
-        self._label.configure(text=message, bg=bg)
-        self._dot.configure(fg=accent, bg=bg)
+        self._label.configure(text=message, bg=bg, fg=fg)
+        self._dot.configure(text=symbol, fg=accent, bg=bg)
         self._inner.configure(bg=bg)
         self._border.configure(bg=border)
         self._win.update_idletasks()
 
         left, top, right, bottom = _get_work_area(self._master)
         max_w = max(220, right - left - 36)
-        req_w = self._dot.winfo_reqwidth() + self._label.winfo_reqwidth() + 8 + 28 + 2
-        req_h = max(self._dot.winfo_reqheight(), self._label.winfo_reqheight()) + 18 + 2
-        width = max(190, min(max(self._inner.winfo_reqwidth() + 2, req_w), max_w))
-        height = max(40, max(self._inner.winfo_reqheight() + 2, req_h))
+        bw = self._palette.border_width * 2
+        pad_x = max(12, round(14 * self._ui_scale)) * 2
+        pad_y = max(8, round(9 * self._ui_scale)) * 2
+        req_w = self._dot.winfo_reqwidth() + self._label.winfo_reqwidth() + 6 + pad_x + bw
+        req_h = max(self._dot.winfo_reqheight(), self._label.winfo_reqheight()) + pad_y + bw
+        width = max(200, min(max(self._inner.winfo_reqwidth() + bw, req_w), max_w))
+        height = max(42, max(self._inner.winfo_reqheight() + bw, req_h))
         x = max(left + 12, right - width - 20)
         y = max(top + 12, bottom - height - 18)
         self._win.geometry(f"{width}x{height}+{x}+{y}")
@@ -201,9 +260,11 @@ class StatusToast:
             if kind == "working":
                 duration_ms = 0
             elif kind in ("error", "warning"):
-                duration_ms = 4000
+                duration_ms = int(4200 * self._duration_scale)
             else:
-                duration_ms = 2200
+                duration_ms = int(2400 * self._duration_scale)
+        elif duration_ms > 0:
+            duration_ms = int(duration_ms * self._duration_scale)
 
         if duration_ms > 0:
             self._after_id = self._master.after(duration_ms, self.hide)

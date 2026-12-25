@@ -81,16 +81,16 @@ class TrayManager:
 
         return pystray.Menu(
             pystray.MenuItem(
-                "🐛 Retour test / Signaler un bug",
+                "Retour test / Signaler un bug",
                 on_feedback,
                 default=self._test_mode,
             ),
             pystray.MenuItem(
-                "⚙️ Ouvrir Tuxthographe",
+                "Ouvrir Tuxthographe",
                 on_open,
                 default=not self._test_mode,
             ),
-            pystray.MenuItem("📦 Exporter le rapport de test", on_export),
+            pystray.MenuItem("Exporter le rapport de diagnostic", on_export),
             pystray.MenuItem(pause_label, on_toggle_pause),
             pystray.Menu.SEPARATOR,
             pystray.MenuItem("Quitter", on_quit),
