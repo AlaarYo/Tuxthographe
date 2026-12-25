@@ -31,9 +31,9 @@ class HistoryAdapter(
 
     inner class ViewHolder(private val binding: ItemHistoryBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(entry: HistoryEntry) {
-            val modeTag = if (entry.modeName == "reformulate") "✨" else "⚡"
+            val modeTag = if (entry.modeName == "reformulate") "Reform." else "Rapide"
             val app = entry.appSource.ifBlank { entry.profileLabel }
-            binding.tvHistHeader.text = "$modeTag $app · ${entry.model} · ${entry.latencyMs} ms"
+            binding.tvHistHeader.text = "$modeTag · $app · ${entry.model} · ${entry.latencyMs} ms"
             binding.tvHistOriginal.text = "Avant : ${entry.originalText}"
             binding.tvHistCorrected.text = "Après : ${entry.correctedText}"
             binding.btnHistCopy.setOnClickListener { onCopyClick(entry.correctedText) }

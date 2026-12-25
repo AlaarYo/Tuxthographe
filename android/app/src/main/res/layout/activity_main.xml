@@ -151,7 +151,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginEnd="6dp"
                                 android:layout_weight="1"
-                                android:text="⚡ Corriger" />
+                                android:text="Corriger" />
 
                             <com.google.android.material.button.MaterialButton
                                 android:id="@+id/btnSandboxReform"
@@ -160,7 +160,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginStart="6dp"
                                 android:layout_weight="1"
-                                android:text="✨ Reformuler" />
+                                android:text="Reformuler" />
                         </LinearLayout>
 
                         <ProgressBar
@@ -241,7 +241,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="⌨️ Mini-barre clavier (recommandé)"
+                                android:text="Mini-barre clavier (recommandé)"
                                 android:textColor="@color/tux_emerald_400"
                                 android:textSize="14sp"
                                 android:textStyle="bold" />
@@ -262,7 +262,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="4dp"
-                            android:text="Depuis Gboard : appuie sur 🌐 / ⌨️ en bas à droite → « Tuxthographe (Mini-barre) ». Fonctionne partout (WhatsApp, Discord, Keep, Gmail…) et revient automatiquement à Gboard."
+                            android:text="Depuis Gboard : utilise le sélecteur de clavier en bas à droite → « Tuxthographe (Mini-barre) ». Fonctionne partout (WhatsApp, Discord, Keep, Gmail…) et revient automatiquement à Gboard."
                             android:textColor="@color/tux_text_secondary"
                             android:textSize="12sp" />
 
@@ -329,7 +329,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="🫧 Bulle flottante Tux (Accessibilité)"
+                                android:text="Bulle flottante Tux (Accessibilité)"
                                 android:textColor="@color/tux_text_primary"
                                 android:textSize="14sp"
                                 android:textStyle="bold" />
@@ -402,7 +402,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="✨ Menu Sélection &amp; Partager (bonus)"
+                            android:text="Menu Sélection et Partager (bonus)"
                             android:textColor="@color/tux_text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -595,7 +595,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="⚡ Mode Correction Rapide"
+                            android:text="Mode Correction Rapide"
                             android:textColor="@color/tux_text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -690,7 +690,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="✨ Mode Reformulation Soignée"
+                            android:text="Mode Reformulation Soignée"
                             android:textColor="@color/tux_text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -869,6 +869,9 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
+                        android:contentDescription="Ajouter au dictionnaire personnel"
+                        android:minWidth="48dp"
+                        android:minHeight="48dp"
                         android:text="+" />
                 </LinearLayout>
 
@@ -952,7 +955,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="⚡ Mise à jour rapide Wi-Fi (PC)"
+                            android:text="Mise à jour rapide Wi-Fi (PC)"
                             android:textColor="@color/tux_amber_400"
                             android:textSize="14sp"
                             android:textStyle="bold" />
@@ -1009,7 +1012,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="🐙 Mise à jour GitHub Releases"
+                            android:text="Mise à jour GitHub Releases"
                             android:textColor="@color/tux_text_primary"
                             android:textSize="14sp"
                             android:textStyle="bold" />

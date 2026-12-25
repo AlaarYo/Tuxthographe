@@ -48,8 +48,11 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_badge_pill"
-            android:paddingHorizontal="8dp"
-            android:paddingVertical="3dp"
+            android:contentDescription="Changer le profil de contexte"
+            android:minHeight="36dp"
+            android:gravity="center"
+            android:paddingHorizontal="10dp"
+            android:paddingVertical="4dp"
             android:text="Général"
             android:textColor="@color/tux_sky_400"
             android:textSize="11sp" />
@@ -64,36 +67,42 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnImeFast"
             android:layout_width="0dp"
-            android:layout_height="44dp"
+            android:layout_height="48dp"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
+            android:contentDescription="Corriger le texte rapidement"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:text="⚡ Corriger"
+            android:minHeight="48dp"
+            android:text="Corriger"
             android:textSize="12sp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnImeReformulate"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="0dp"
-            android:layout_height="44dp"
+            android:layout_height="48dp"
             android:layout_marginStart="4dp"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
+            android:contentDescription="Reformuler le texte"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:text="✨ Reform."
+            android:minHeight="48dp"
+            android:text="Reformuler"
             android:textSize="12sp" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnImeUndo"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="48dp"
             android:layout_marginEnd="4dp"
+            android:contentDescription="Annuler la dernière correction"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="46dp"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
             android:paddingHorizontal="10dp"
             android:text="↩"
             android:textSize="14sp" />
@@ -102,12 +111,14 @@
             android:id="@+id/btnImeBackKeyboard"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:layout_height="48dp"
+            android:contentDescription="Revenir au clavier précédent"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:minWidth="52dp"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
             android:paddingHorizontal="10dp"
-            android:text="⌨"
-            android:textSize="14sp" />
+            android:text="Clav."
+            android:textSize="12sp" />
     </LinearLayout>
 </LinearLayout>

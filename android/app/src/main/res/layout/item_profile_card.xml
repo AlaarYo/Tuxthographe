@@ -35,12 +35,13 @@
                 android:id="@+id/btnProfileDelete"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="wrap_content"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
+                android:minHeight="48dp"
                 android:text="Supprimer"
                 android:textColor="@color/tux_rose_400"
-                android:textSize="11sp" />
+                android:textSize="12sp" />
         </LinearLayout>
 
         <com.google.android.material.textfield.TextInputLayout

@@ -399,7 +399,7 @@ class TuxAccessibilityService : AccessibilityService() {
                         val suffix = if (browserDomain.isNotEmpty()) " · ${outcome.context.profileLabel}" else ""
                         UiHelpers.showToast(
                             this@TuxAccessibilityService,
-                            "✓ ${if (modeName == "reformulate") "Reformulé" else "Corrigé"} · ${outcome.result.latencyMs} ms$suffix",
+                            "${if (modeName == "reformulate") "Reformulé" else "Corrigé"} · ${outcome.result.latencyMs} ms$suffix",
                         )
                     } else {
                         UiHelpers.copyToClipboard(this@TuxAccessibilityService, "Tuxthographe", corrected)

@@ -294,7 +294,7 @@ class MainActivity : AppCompatActivity() {
                     tempKey = typedKey.ifEmpty { null },
                     tempBaseUrl = typedBase.ifEmpty { null },
                 )
-                binding.tvApiTestResult.text = if (ok) "✅ $msg" else "❌ $msg"
+                binding.tvApiTestResult.text = if (ok) "OK — $msg" else "Erreur — $msg"
             }
         }
 
@@ -314,9 +314,9 @@ class MainActivity : AppCompatActivity() {
                     val adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_dropdown_item_1line, merged)
                     binding.actFastModel.setAdapter(adapter)
                     binding.actReformModel.setAdapter(adapter)
-                    binding.tvApiTestResult.text = "✅ ${models.size} modèles chargés dans les menus."
+                    binding.tvApiTestResult.text = "${models.size} modèles chargés dans les menus."
                 }.onFailure { exc ->
-                    binding.tvApiTestResult.text = "❌ ${app.llmRouter.formatProviderError(editingProvider, exc as Exception)}"
+                    binding.tvApiTestResult.text = "Erreur — ${app.llmRouter.formatProviderError(editingProvider, exc as Exception)}"
                 }
             }
         }
@@ -395,7 +395,7 @@ class MainActivity : AppCompatActivity() {
         )
         app.configRepo.saveConfig(updated)
         refreshHeaderBadge()
-        UiHelpers.showToast(this, "✅ Configuration enregistrée (clé chiffrée).")
+        UiHelpers.showToast(this, "Configuration enregistrée (clé chiffrée).")
     }
 
     private fun setupContextsTab() {
@@ -465,7 +465,7 @@ class MainActivity : AppCompatActivity() {
         }
         app.configRepo.saveConfig(cfg.copy(profiles = updated))
         refreshSandboxProfileChips()
-        UiHelpers.showToast(this, "✅ Profils enregistrés.")
+        UiHelpers.showToast(this, "Profils enregistrés.")
     }
 
     private fun handleImportConfig(uri: Uri) {
@@ -481,7 +481,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 ""
             }
-            UiHelpers.showToast(this, "✅ Config importée$dpapiNote", longDuration = true)
+            UiHelpers.showToast(this, "Configuration importée$dpapiNote", longDuration = true)
         } catch (exc: Exception) {
             UiHelpers.showToast(this, "Import impossible : ${exc.message}", longDuration = true)
         }
@@ -492,7 +492,7 @@ class MainActivity : AppCompatActivity() {
             val cfg = app.configRepo.loadConfig()
             val json = cfg.toJson().toString(2)
             contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-            UiHelpers.showToast(this, "✅ Config exportée (sans clés API).")
+            UiHelpers.showToast(this, "Configuration exportée (sans clés API).")
         } catch (exc: Exception) {
             UiHelpers.showToast(this, "Export impossible : ${exc.message}", longDuration = true)
         }
@@ -526,9 +526,21 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnClearHistory.setOnClickListener {
-            app.configRepo.clearHistory()
-            refreshHistory()
-            UiHelpers.showToast(this, "Historique vidé.")
+            val count = app.configRepo.loadHistory().size
+            if (count == 0) {
+                UiHelpers.showToast(this, "L'historique est déjà vide.")
+                return@setOnClickListener
+            }
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Vider l'historique")
+                .setMessage("Supprimer définitivement les $count entrée(s) enregistrées ?")
+                .setPositiveButton("Vider") { _, _ ->
+                    app.configRepo.clearHistory()
+                    refreshHistory()
+                    UiHelpers.showToast(this, "Historique vidé.")
+                }
+                .setNegativeButton("Annuler", null)
+                .show()
         }
 
         binding.btnExportDebugReport.setOnClickListener {
@@ -546,7 +558,7 @@ class MainActivity : AppCompatActivity() {
                 extraSecrets = app.secretStore.getAllSecrets(),
             )
             UiHelpers.copyToClipboard(this, "Rapport debug Tuxthographe", report)
-            UiHelpers.showToast(this, "✅ Rapport debug sanitisé copié !")
+            UiHelpers.showToast(this, "Rapport debug sanitisé copié.")
         }
     }
 
@@ -559,9 +571,9 @@ class MainActivity : AppCompatActivity() {
             block().onSuccess { info ->
                 pendingReleaseInfo = info
                 val header = if (info.isUpdateAvailable) {
-                    "🚀 Mise à jour disponible (${info.source}) : ${info.versionName} (#${info.versionCode})"
+                    "Mise à jour disponible (${info.source}) : ${info.versionName} (#${info.versionCode})"
                 } else {
-                    "✅ Version trouvée (${info.source}) : ${info.versionName} (#${info.versionCode}) — tu es à jour."
+                    "À jour (${info.source}) : ${info.versionName} (#${info.versionCode})"
                 }
                 val note = if (info.changelog.isNotBlank()) "\n${info.changelog.take(240)}" else ""
                 binding.tvUpdateStatus.text = "$header$note"
@@ -572,7 +584,7 @@ class MainActivity : AppCompatActivity() {
                     "Réinstaller cette version (${info.versionName})"
                 }
             }.onFailure { exc ->
-                binding.tvUpdateStatus.text = "❌ Erreur : ${exc.message}"
+                binding.tvUpdateStatus.text = "Erreur : ${exc.message}"
             }
         }
     }
@@ -591,12 +603,12 @@ class MainActivity : AppCompatActivity() {
             res.onSuccess { file ->
                 val opened = updater.triggerInstall(file)
                 binding.tvUpdateStatus.text = if (opened) {
-                    "✅ Installateur Android ouvert — valide la mise à jour (tes clés/réglages sont conservés)."
+                    "Installateur Android ouvert — valide la mise à jour (tes clés et réglages sont conservés)."
                 } else {
-                    "⚠️ Autorise « Installer des applis inconnues » pour Tuxthographe puis clique à nouveau sur Installer."
+                    "Autorise « Installer des applis inconnues » pour Tuxthographe puis clique à nouveau sur Installer."
                 }
             }.onFailure { exc ->
-                binding.tvUpdateStatus.text = "❌ Téléchargement échoué : ${exc.message}"
+                binding.tvUpdateStatus.text = "Téléchargement échoué : ${exc.message}"
             }
         }
     }
@@ -626,10 +638,10 @@ class MainActivity : AppCompatActivity() {
                 cfg.openaiBaseUrl.contains("192.168."))
         if (hasKey || isLocal) {
             val label = LlmCommon.getProviderLabel(cfg.activeProvider, short = true)
-            binding.tvHeaderStatusBadge.text = "✅ $label"
+            binding.tvHeaderStatusBadge.text = "Prêt · $label"
             binding.tvHeaderStatusBadge.setTextColor(getColor(R.color.tux_emerald_400))
         } else {
-            binding.tvHeaderStatusBadge.text = "⚠️ Clé API"
+            binding.tvHeaderStatusBadge.text = "Clé API requise"
             binding.tvHeaderStatusBadge.setTextColor(getColor(R.color.tux_amber_400))
         }
     }
@@ -638,13 +650,13 @@ class MainActivity : AppCompatActivity() {
         val accOn = BuildConfig.HAS_BUBBLE && UiHelpers.isAccessibilityServiceEnabled(this)
         binding.tvBubbleStatus.text = when {
             !BuildConfig.HAS_BUBBLE -> "Édition USB"
-            accOn -> "Activée ✅"
+            accOn -> "Activée"
             else -> "Désactivée"
         }
         binding.tvBubbleStatus.setTextColor(getColor(if (accOn) R.color.tux_emerald_400 else R.color.tux_amber_400))
 
         val imeOn = UiHelpers.isCompanionImeEnabled(this)
-        binding.tvImeStatus.text = if (imeOn) "Activée ✅" else "Désactivée"
+        binding.tvImeStatus.text = if (imeOn) "Activée" else "Désactivée"
         binding.tvImeStatus.setTextColor(getColor(if (imeOn) R.color.tux_emerald_400 else R.color.tux_text_secondary))
     }
 
@@ -703,10 +715,17 @@ class MainActivity : AppCompatActivity() {
                 btnDel.visibility = View.GONE
             } else {
                 btnDel.setOnClickListener {
-                    val current = app.configRepo.loadConfig()
-                    app.configRepo.saveConfig(current.copy(profiles = current.profiles.filterNot { it.id == profile.id }))
-                    refreshProfilesUi()
-                    refreshSandboxProfileChips()
+                    MaterialAlertDialogBuilder(this)
+                        .setTitle("Supprimer le profil")
+                        .setMessage("Supprimer le profil « ${profile.label} » ?")
+                        .setPositiveButton("Supprimer") { _, _ ->
+                            val current = app.configRepo.loadConfig()
+                            app.configRepo.saveConfig(current.copy(profiles = current.profiles.filterNot { it.id == profile.id }))
+                            refreshProfilesUi()
+                            refreshSandboxProfileChips()
+                        }
+                        .setNegativeButton("Annuler", null)
+                        .show()
                 }
             }
             profileViews.add(ProfileEditorRef(profile.id, profile.label, etKw, etInst))

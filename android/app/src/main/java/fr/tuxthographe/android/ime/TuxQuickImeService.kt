@@ -204,7 +204,7 @@ class TuxQuickImeService : InputMethodService() {
                     }
                     UiHelpers.performSuccessFeedback(this@TuxQuickImeService)
                     tvStatus?.setTextColor(getColor(R.color.tux_emerald_400))
-                    tvStatus?.text = "✓ ${outcome.result.latencyMs} ms"
+                    tvStatus?.text = "Corrigé · ${outcome.result.latencyMs} ms"
                     btnUndo?.isEnabled = true
                     if (cfg.imeAutoReturnToPrevious) {
                         delay(150)

@@ -152,19 +152,29 @@ class LlmRouter(
         }
     }
 
+    private fun buildEphemeralEngine(
+        provider: String,
+        tempKey: String?,
+        tempBaseUrl: String?,
+    ): LlmEngine {
+        val pid = LlmCommon.normalizeProviderId(provider)
+        val cfg = configRepo.loadConfig()
+        val key = tempKey ?: secretStore.getApiKey(pid)
+        val baseUrl = tempBaseUrl ?: cfg.openaiBaseUrl
+        return when (pid) {
+            LlmCommon.PROVIDER_CLAUDE -> ClaudeClient(apiKey = key)
+            LlmCommon.PROVIDER_OPENAI_COMPAT -> OpenAICompatClient(apiKey = key, baseUrl = baseUrl)
+            else -> GeminiClient(apiKey = key)
+        }
+    }
+
     suspend fun testConnection(provider: String, model: String, tempKey: String? = null, tempBaseUrl: String? = null): Pair<Boolean, String> =
         withContext(Dispatchers.IO) {
             val pid = LlmCommon.normalizeProviderId(provider)
-            val engine = engineFor(pid)
-            if (tempKey != null) {
-                when (engine) {
-                    is GeminiClient -> engine.setApiKey(tempKey)
-                    is ClaudeClient -> engine.setApiKey(tempKey)
-                    is OpenAICompatClient -> engine.setApiKey(tempKey)
-                }
-            }
-            if (tempBaseUrl != null && engine is OpenAICompatClient) {
-                engine.setBaseUrl(tempBaseUrl)
+            val engine = if (tempKey != null || tempBaseUrl != null) {
+                buildEphemeralEngine(pid, tempKey, tempBaseUrl)
+            } else {
+                engineFor(pid)
             }
             engine.testConnection(model)
         }
@@ -173,16 +183,10 @@ class LlmRouter(
         withContext(Dispatchers.IO) {
             try {
                 val pid = LlmCommon.normalizeProviderId(provider)
-                val engine = engineFor(pid)
-                if (tempKey != null) {
-                    when (engine) {
-                        is GeminiClient -> engine.setApiKey(tempKey)
-                        is ClaudeClient -> engine.setApiKey(tempKey)
-                        is OpenAICompatClient -> engine.setApiKey(tempKey)
-                    }
-                }
-                if (tempBaseUrl != null && engine is OpenAICompatClient) {
-                    engine.setBaseUrl(tempBaseUrl)
+                val engine = if (tempKey != null || tempBaseUrl != null) {
+                    buildEphemeralEngine(pid, tempKey, tempBaseUrl)
+                } else {
+                    engineFor(pid)
                 }
                 Result.success(engine.listAvailableModels())
             } catch (exc: Exception) {

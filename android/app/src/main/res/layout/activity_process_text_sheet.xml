@@ -124,7 +124,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="6dp"
                         android:layout_weight="1"
-                        android:text="⚡ Corriger" />
+                        android:text="Corriger" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnModeReformulate"
@@ -133,7 +133,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="6dp"
                         android:layout_weight="1"
-                        android:text="✨ Reformuler" />
+                        android:text="Reformuler" />
                 </LinearLayout>
 
                 <ProgressBar
