@@ -20,6 +20,9 @@ def get_log_path() -> Path:
     appdata = os.environ.get("APPDATA", "").strip()
     if appdata:
         return Path(appdata) / APP_NAME / "tuxthographe.log"
+    xdg_cfg = os.environ.get("XDG_CONFIG_HOME", "").strip()
+    if xdg_cfg:
+        return Path(xdg_cfg) / APP_NAME.lower() / "tuxthographe.log"
     return Path.home() / ".config" / APP_NAME.lower() / "tuxthographe.log"
 
 

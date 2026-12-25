@@ -438,7 +438,7 @@ class AppConfig:
     active_provider: str = "gemini"
     provider_api_keys: dict[str, str] = field(default_factory=dict)
     openai_base_url: str = "https://api.openai.com/v1"
-    test_mode: bool = True
+    test_mode: bool = False
     feedback_hotkey: str = "Ctrl+Shift+F9"
     fast_mode: ModeConfig = field(default_factory=default_fast_mode)
     reformulate_mode: ModeConfig = field(default_factory=default_reformulate_mode)
@@ -454,12 +454,28 @@ class AppConfig:
     request_timeout_reformulate_s: int = 35
     show_toast: bool = True
     start_with_windows: bool = False
+    theme_mode: str = "system"
+    ui_scale: float = 1.0
+    toast_duration_scale: float = 1.0
+    sound_feedback: bool = False
+    accessible_diff_markers: bool = False
+    reduced_motion: bool = False
     personal_dictionary: list[str] = field(default_factory=lambda: ["Tuxthographe"])
     profiles: list[ContextProfile] = field(default_factory=default_profiles)
     profiles_schema_version: int = PROFILES_SCHEMA_VERSION
 
     def __post_init__(self) -> None:
         self.active_provider = normalize_provider_id(self.active_provider)
+        if self.theme_mode not in {"system", "light", "dark", "high_contrast"}:
+            self.theme_mode = "system"
+        try:
+            self.ui_scale = max(0.85, min(1.5, float(self.ui_scale)))
+        except (TypeError, ValueError):
+            self.ui_scale = 1.0
+        try:
+            self.toast_duration_scale = max(0.75, min(3.0, float(self.toast_duration_scale)))
+        except (TypeError, ValueError):
+            self.toast_duration_scale = 1.0
         keys: dict[str, str] = {}
         if isinstance(self.provider_api_keys, dict):
             for k, v in self.provider_api_keys.items():
@@ -616,12 +632,24 @@ class AppConfig:
         elif decrypted_keys.get("gemini") and not decrypted_legacy_key:
             decrypted_legacy_key = decrypted_keys["gemini"]
 
+        theme_mode = str(data.get("theme_mode", "system") or "system").strip().lower()
+        if theme_mode not in {"system", "light", "dark", "high_contrast"}:
+            theme_mode = "system"
+        try:
+            ui_scale = max(0.85, min(1.5, float(data.get("ui_scale", 1.0))))
+        except (TypeError, ValueError):
+            ui_scale = 1.0
+        try:
+            toast_duration_scale = max(0.75, min(3.0, float(data.get("toast_duration_scale", 1.0))))
+        except (TypeError, ValueError):
+            toast_duration_scale = 1.0
+
         return cls(
             api_key=decrypted_legacy_key,
             active_provider=active_provider,
             provider_api_keys=decrypted_keys,
             openai_base_url=str(data.get("openai_base_url", "https://api.openai.com/v1") or "https://api.openai.com/v1").strip(),
-            test_mode=bool(data.get("test_mode", True)),
+            test_mode=bool(data.get("test_mode", False)),
             feedback_hotkey=str(data.get("feedback_hotkey", "Ctrl+Shift+F9") or "Ctrl+Shift+F9").strip(),
             fast_mode=ModeConfig.from_dict(data.get("fast_mode", {}), fast_default)
             if isinstance(data.get("fast_mode"), dict)
@@ -641,10 +669,98 @@ class AppConfig:
             request_timeout_reformulate_s=max(10, int(data.get("request_timeout_reformulate_s", 35))),
             show_toast=bool(data.get("show_toast", True)),
             start_with_windows=bool(data.get("start_with_windows", False)),
+            theme_mode=theme_mode,
+            ui_scale=ui_scale,
+            toast_duration_scale=toast_duration_scale,
+            sound_feedback=bool(data.get("sound_feedback", False)),
+            accessible_diff_markers=bool(data.get("accessible_diff_markers", False)),
+            reduced_motion=bool(data.get("reduced_motion", False)),
             personal_dictionary=dictionary,
             profiles=profiles,
             profiles_schema_version=PROFILES_SCHEMA_VERSION,
         )
+
+
+def export_portable_config(config: AppConfig) -> dict[str, Any]:
+    """Exporte la configuration sans aucune clé API (compatible Desktop <-> Android)."""
+    payload = config.to_dict(encrypt_api_key=False)
+    payload["api_key"] = ""
+    payload["provider_api_keys"] = {}
+    return payload
+
+
+def import_portable_config(current: AppConfig, raw_data: dict[str, Any]) -> tuple[AppConfig, int]:
+    """Importe un config.json portable (Android/Desktop) en préservant clés et autostart.
+
+    Retourne `(nouvelle_config, nombre_cles_dpapi_ignorees)`.
+    """
+    if not isinstance(raw_data, dict):
+        raise ValueError("Format de configuration JSON invalide (objet attendu).")
+
+    ignored_dpapi = 0
+    plain_keys: dict[str, str] = {}
+
+    raw_provider_keys = raw_data.get("provider_api_keys")
+    if isinstance(raw_provider_keys, dict):
+        for k, v in raw_provider_keys.items():
+            clean = str(v or "").strip()
+            if not clean:
+                continue
+            if clean.lower().startswith(DPAPI_PREFIX):
+                ignored_dpapi += 1
+            else:
+                plain_keys[normalize_provider_id(str(k))] = clean
+
+    raw_legacy_key = str(raw_data.get("api_key", "") or "").strip()
+    if raw_legacy_key and "gemini" not in plain_keys:
+        if raw_legacy_key.lower().startswith(DPAPI_PREFIX):
+            ignored_dpapi += 1
+        else:
+            plain_keys["gemini"] = raw_legacy_key
+
+    # Fusionne sur les valeurs courantes afin que les champs absents d'Android restent intacts
+    base = current.to_dict(encrypt_api_key=False)
+    portable_fields = (
+        "active_provider",
+        "openai_base_url",
+        "fast_mode",
+        "reformulate_mode",
+        "zero_selection_mode",
+        "zero_selection_max_chars",
+        "zero_selection_max_lines",
+        "read_browser_url",
+        "on_window_left",
+        "send_window_title_to_ai",
+        "auto_submit_ai_prompt",
+        "persist_history",
+        "request_timeout_fast_s",
+        "request_timeout_reformulate_s",
+        "show_toast",
+        "test_mode",
+        "feedback_hotkey",
+        "theme_mode",
+        "ui_scale",
+        "toast_duration_scale",
+        "sound_feedback",
+        "accessible_diff_markers",
+        "reduced_motion",
+        "personal_dictionary",
+        "profiles",
+        "profiles_schema_version",
+    )
+    for field_name in portable_fields:
+        if field_name in raw_data:
+            base[field_name] = raw_data[field_name]
+
+    merged_keys = dict(current.provider_api_keys)
+    if current.api_key and not merged_keys.get("gemini"):
+        merged_keys["gemini"] = current.api_key
+    merged_keys.update(plain_keys)
+    base["provider_api_keys"] = merged_keys
+    base["api_key"] = merged_keys.get("gemini", "")
+    base["start_with_windows"] = current.start_with_windows
+
+    return (AppConfig.from_dict(base), ignored_dpapi)
 
 
 def get_config_path() -> Path:

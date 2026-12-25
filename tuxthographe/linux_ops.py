@@ -313,6 +313,45 @@ def get_platform_diagnostics() -> dict[str, object]:
 
 # ─── Parsing / Formatage raccourcis ──────────────────────────────────────────
 
+_CANONICAL_VKS: dict[str, int] = {
+    "BACKSPACE": 0x08,
+    "TAB": 0x09,
+    "ENTER": 0x0D,
+    "PAUSE": 0x13,
+    "ESC": 0x1B,
+    "SPACE": 0x20,
+    "PAGEUP": 0x21,
+    "PAGEDOWN": 0x22,
+    "END": 0x23,
+    "HOME": 0x24,
+    "LEFT": 0x25,
+    "UP": 0x26,
+    "RIGHT": 0x27,
+    "DOWN": 0x28,
+    "INSERT": 0x2D,
+    "DELETE": 0x2E,
+}
+
+_VK_TO_NAME: dict[int, str] = {
+    0x08: "Backspace",
+    0x09: "Tab",
+    0x0D: "Enter",
+    0x13: "Pause",
+    0x1B: "Esc",
+    0x20: "Space",
+    0x21: "PageUp",
+    0x22: "PageDown",
+    0x23: "End",
+    0x24: "Home",
+    0x25: "Left",
+    0x26: "Up",
+    0x27: "Right",
+    0x28: "Down",
+    0x2D: "Insert",
+    0x2E: "Delete",
+}
+
+
 def parse_hotkey(hotkey_str: str) -> tuple[int, int]:
     """Valide et convertit une chaîne raccourci (ex: 'Ctrl+Shift+Space', 'F8') en (mods, code)."""
     raw = (hotkey_str or "").strip()
@@ -352,13 +391,15 @@ def parse_hotkey(hotkey_str: str) -> tuple[int, int]:
     if modifiers == 0 and key_token not in _STANDALONE_KEYS:
         raise ValueError("Ajoute un modificateur (Ctrl, Alt, Shift) ou choisis F1–F24 / Pause.")
 
-    # Encode un pseudo-code stable pour compatibilité API
-    if len(key_token) == 1:
-        vk = ord(key_token)
-    elif key_token.startswith("F") and key_token[1:].isdigit():
-        vk = 0x6F + int(key_token[1:])
+    canonical = _KEY_ALIASES.get(key_token, key_token).upper()
+    if canonical in _CANONICAL_VKS:
+        vk = _CANONICAL_VKS[canonical]
+    elif len(canonical) == 1:
+        vk = ord(canonical)
+    elif canonical.startswith("F") and canonical[1:].isdigit():
+        vk = 0x6F + int(canonical[1:])
     else:
-        vk = sum(ord(c) for c in key_token) + 0x100
+        vk = sum(ord(c) for c in canonical) + 0x100
     return (modifiers | MOD_NOREPEAT, vk)
 
 
@@ -372,7 +413,9 @@ def format_hotkey(modifiers: int, vk: int) -> str:
         parts.append("Shift")
     if modifiers & MOD_WIN:
         parts.append("Win")
-    if 0x70 <= vk <= 0x87:
+    if vk in _VK_TO_NAME:
+        parts.append(_VK_TO_NAME[vk])
+    elif 0x70 <= vk <= 0x87:
         parts.append(f"F{vk - 0x6F}")
     elif 32 <= vk <= 126:
         parts.append(chr(vk))

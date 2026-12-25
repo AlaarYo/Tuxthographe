@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from tuxthographe import platform_ops
+from tuxthographe.audio import play_feedback_sound
 from tuxthographe.config import (
     AppConfig,
     ModeConfig,
@@ -30,7 +31,11 @@ from tuxthographe.context import (
 )
 from tuxthographe.gemini_client import GeminiEngine
 from tuxthographe.llm_common import CorrectionResult, should_skip_text
-from tuxthographe.llm_factory import LLMEngineRegistry, format_provider_error
+from tuxthographe.llm_factory import (
+    LLMEngineRegistry,
+    create_ephemeral_engine,
+    format_provider_error,
+)
 from tuxthographe.logging_setup import get_logger
 from tuxthographe.telemetry import OperationTrace, TelemetryManager
 
@@ -170,6 +175,7 @@ class TuxthographeController:
         self._history_lock = threading.Lock()
         self._last_win_lock = threading.Lock()
         self._last_external_window: dict[str, Any] = {}
+        self._last_undo: Optional[dict[str, Any]] = None
         self._cancel_event = threading.Event()
         self._return_watch_cancel = threading.Event()
         self._tracker_stop = threading.Event()
@@ -199,11 +205,47 @@ class TuxthographeController:
     def _get_engine_for_mode(self, mode_name: str, cfg: Optional[AppConfig] = None):
         c = cfg or self.config
         pid = self._get_active_provider_for_mode(mode_name, c)
+        is_override = cfg is not None and cfg is not self.config
+        if is_override:
+            override_key = c.get_effective_api_key(pid).strip()
+            active_key = self.config.get_effective_api_key(pid).strip()
+            override_base = (c.openai_base_url or "").strip().rstrip("/")
+            active_base = (self.config.openai_base_url or "").strip().rstrip("/")
+            if override_key != active_key or (pid == "openai_compatible" and override_base != active_base):
+                return (
+                    pid,
+                    create_ephemeral_engine(
+                        pid,
+                        api_key=override_key,
+                        base_url=override_base,
+                    ),
+                )
         # Compatibilité tests unitaires : si un mock `gemini_engine` a été injecté pour le mode gemini
         if pid == "gemini":
             self.gemini.set_api_key(c.get_effective_api_key("gemini"))
             return (pid, self.gemini)
         return (pid, self.llm_registry.get_engine(pid, config=c))
+
+    def get_last_undo(self) -> Optional[dict[str, Any]]:
+        """Retourne le dernier texte d'origine remplacé (pour annulation rapide)."""
+        with self._history_lock:
+            return dict(self._last_undo) if self._last_undo else None
+
+    def copy_last_original_to_clipboard(self) -> Optional[str]:
+        """Copie le dernier texte d'origine dans le presse-papier OS si disponible."""
+        snap = self.get_last_undo()
+        if not snap:
+            return None
+        orig = str(snap.get("original_text") or "")
+        if not orig:
+            return None
+        set_fn = getattr(self._ops, "set_clipboard_text", None)
+        if callable(set_fn):
+            try:
+                set_fn(orig)
+            except Exception:
+                pass
+        return orig
 
     # ─── Suivi léger de la dernière fenêtre externe (pour clic gauche tray) ──
 
@@ -597,6 +639,8 @@ class TuxthographeController:
         return self.telemetry.export_reports(env, target_dir=target_dir)
 
     def _emit_toast(self, message: str, kind: str = "info") -> None:
+        if kind in ("success", "warning", "error"):
+            play_feedback_sound(kind, enabled=bool(getattr(self.config, "sound_feedback", False)))
         if self.config.show_toast:
             self.ui_queue.put(("toast", (message, kind)))
 
@@ -728,7 +772,7 @@ class TuxthographeController:
                         )
                     self.ui_queue.put(("history_updated", None))
                     self._schedule_clipboard_restore(backup, expected_clip_seq, delay_s=0.40)
-                    self._emit_toast("Collé automatiquement au retour ✅", "success")
+                    self._emit_toast("Collé automatiquement au retour", "success")
                     log.info("Auto-collage au retour réussi sur hwnd=%s", hwnd)
                     return
                 time.sleep(0.15)
@@ -1152,6 +1196,15 @@ class TuxthographeController:
 
             entry.clipboard_fallback = clipboard_fallback
             trace.clipboard_fallback = clipboard_fallback
+            if not unchanged:
+                with self._history_lock:
+                    self._last_undo = {
+                        "original_text": text,
+                        "corrected_text": result.text,
+                        "source": win_ctx.display_source,
+                        "timestamp": entry.timestamp,
+                        "mode_name": mode_name,
+                    }
             log.info(
                 "provider=%s mode=%s profile=%s exe=%s zero_sel=%s model=%s ms=%d tok=%d->%d unchanged=%s fallback=%s",
                 trace.provider,
@@ -1220,6 +1273,7 @@ class TuxthographeController:
             "chat": ("Discord.exe", "#general | Serveur Test - Discord", ""),
             "mail_pro": ("OUTLOOK.EXE", "Nouveau message - Outlook", ""),
             "forum": ("chrome.exe", "Reddit - Discussion", "https://www.reddit.com"),
+            "ai_prompt": ("chrome.exe", "ChatGPT - Google Chrome", "https://chatgpt.com"),
             "default": ("notepad.exe", "Sans titre - Bloc-notes", ""),
         }
         app_name, title, url = fake_apps.get(profile.id, ("test.exe", profile.label, ""))
@@ -1270,6 +1324,7 @@ class TuxthographeController:
             trace.thought_tokens = result.thought_tokens
             trace.timings_ms["llm_ms"] = result.latency_ms
             trace.outcome = "unchanged" if trace.unchanged else "success"
+            result.trace_id = trace.trace_id
             self._finalize_trace(trace, t_start)
 
             entry = HistoryEntry(

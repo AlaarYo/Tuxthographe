@@ -88,6 +88,7 @@ class CorrectionResult:
     fallback_note: str = ""
     provider: str = ""
     raw_output: str = ""
+    trace_id: str = ""
 
 
 def normalize_provider_id(provider: str) -> str:

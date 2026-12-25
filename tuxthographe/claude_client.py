@@ -152,11 +152,31 @@ class ClaudeEngine:
         self._lock = threading.Lock()
         self._api_key = (api_key or "").strip()
         self._session: Optional[requests.Session] = None
+        self._no_thinking_models: set[str] = set()
+
+    def clear_caches(self) -> None:
+        """Réinitialise la mémoire des modèles sans Adaptive Thinking."""
+        with self._lock:
+            self._no_thinking_models.clear()
 
     def set_api_key(self, api_key: str) -> None:
         clean = (api_key or "").strip()
         with self._lock:
-            self._api_key = clean
+            if clean != self._api_key:
+                self._api_key = clean
+                self._no_thinking_models.clear()
+
+    def _should_include_thinking(self, model_name: str) -> bool:
+        low = (model_name or "").strip().lower()
+        with self._lock:
+            return low not in self._no_thinking_models
+
+    def _mark_no_thinking(self, model_name: str) -> None:
+        low = (model_name or "").strip().lower()
+        if not low:
+            return
+        with self._lock:
+            self._no_thinking_models.add(low)
 
     def _get_session(self) -> requests.Session:
         with self._lock:
@@ -209,11 +229,15 @@ class ClaudeEngine:
         fallback_note = ""
 
         start = time.monotonic()
-        payload = build_claude_request_payload(text, mode_cfg, system_prompt, include_thinking=True)
+        include_thinking = self._should_include_thinking(model_name)
+        payload = build_claude_request_payload(
+            text, mode_cfg, system_prompt, include_thinking=include_thinking
+        )
         try:
             data = self._post_messages(payload, timeout_s=effective_timeout)
         except Exception as exc:
             if "thinking" in payload and _is_thinking_param_error(exc):
+                self._mark_no_thinking(model_name)
                 fallback_note = "Paramètre de réflexion ignoré (non supporté par ce modèle)."
                 no_think_payload = build_claude_request_payload(
                     text,
@@ -234,15 +258,34 @@ class ClaudeEngine:
                     max_output_tokens=mode_cfg.max_output_tokens,
                     provider="claude",
                 )
+                fb_include_thinking = self._should_include_thinking(fallback_model)
                 fb_payload = build_claude_request_payload(
                     text,
                     fb_mode_cfg,
                     system_prompt,
-                    include_thinking=True,
+                    include_thinking=fb_include_thinking,
                 )
-                data = self._post_messages(fb_payload, timeout_s=effective_timeout)
-                used_model = fallback_model
-                fallback_note = f"Bascule auto vers {fallback_model} (surcharge {model_name})"
+                try:
+                    data = self._post_messages(fb_payload, timeout_s=effective_timeout)
+                    used_model = fallback_model
+                    fallback_note = f"Bascule auto vers {fallback_model} (surcharge {model_name})"
+                except Exception as fb_exc:
+                    if "thinking" in fb_payload and _is_thinking_param_error(fb_exc):
+                        self._mark_no_thinking(fallback_model)
+                        fb_no_think = build_claude_request_payload(
+                            text,
+                            fb_mode_cfg,
+                            system_prompt,
+                            include_thinking=False,
+                        )
+                        data = self._post_messages(fb_no_think, timeout_s=effective_timeout)
+                        used_model = fallback_model
+                        fallback_note = (
+                            f"Bascule auto vers {fallback_model} (surcharge {model_name}) "
+                            "— paramètre de réflexion ignoré"
+                        )
+                    else:
+                        raise
             else:
                 raise
 

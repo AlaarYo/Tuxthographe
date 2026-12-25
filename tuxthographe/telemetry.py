@@ -20,12 +20,12 @@ from tuxthographe.config import AppConfig, get_reports_dir
 from tuxthographe.logging_setup import get_log_path
 
 FEEDBACK_CATEGORIES: list[tuple[str, str]] = [
-    ("bad_correction", "✍️ Mauvaise correction / reformulation"),
-    ("app_bug", "🐛 Bug dans une application"),
-    ("wrong_context", "🎯 Mauvais contexte / ton"),
-    ("latency_error", "⏱️ Lent / timeout / erreur API"),
-    ("ui_ux", "🎨 Retour UI / ergonomie"),
-    ("suggestion", "💡 Suggestion / autre"),
+    ("bad_correction", "Mauvaise correction / reformulation"),
+    ("app_bug", "Bug dans une application"),
+    ("wrong_context", "Mauvais contexte / ton"),
+    ("latency_error", "Latence / timeout / erreur API"),
+    ("ui_ux", "Ergonomie / accessibilité"),
+    ("suggestion", "Suggestion / autre"),
 ]
 
 FEEDBACK_SEVERITIES: list[str] = ["Mineur", "Gênant", "Bloquant"]
@@ -534,6 +534,12 @@ class TelemetryManager:
             "auto_submit_ai_prompt": config.auto_submit_ai_prompt,
             "persist_history": config.persist_history,
             "show_toast": config.show_toast,
+            "theme_mode": config.theme_mode,
+            "ui_scale": config.ui_scale,
+            "toast_duration_scale": config.toast_duration_scale,
+            "sound_feedback": config.sound_feedback,
+            "accessible_diff_markers": config.accessible_diff_markers,
+            "reduced_motion": config.reduced_motion,
             "stored_api_keys_present": stored_keys,
             "env_api_keys_present": env_keys,
             "profiles": [
@@ -625,7 +631,7 @@ class TelemetryManager:
         prov_label = cfg.get("active_provider", "gemini")
 
         lines: list[str] = [
-            f"# 🐧 Rapport de test — Tuxthographe v{env_snapshot.get('app_version', __version__)}",
+            f"# Rapport de test — Tuxthographe v{env_snapshot.get('app_version', __version__)}",
             "",
             f"> Généré le **{env_snapshot.get('generated_at', '')}** · OS : **{os_label}** · Fournisseur actif : **{prov_label}**",
             "",
