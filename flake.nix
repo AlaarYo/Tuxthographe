@@ -1,5 +1,5 @@
 {
-  description = "Tuxthographe v0.3-test — Correcteur et reformulateur IA multi-OS (Linux/NixOS + Claude / Gemini / OpenAI-compat)";
+  description = "Tuxthographe v0.4.0 — Correcteur et reformulateur IA multi-OS (Linux/NixOS + Claude / Gemini / OpenAI-compat)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -53,7 +53,7 @@
 
           tuxthographe = pkgs.stdenv.mkDerivation {
             pname = "tuxthographe";
-            version = "0.3.0-test";
+            version = "0.4.0";
             src = ./.;
 
             nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -79,7 +79,7 @@
 Type=Application
 Name=Tuxthographe
 GenericName=Correcteur IA
-Comment=Assistant de correction et reformulation IA discret (mode test)
+Comment=Assistant de correction et reformulation IA discret
 Exec=tuxthographe
 Icon=tuxthographe
 Terminal=false
@@ -96,7 +96,7 @@ EOF
             '';
 
             meta = with lib; {
-              description = "Assistant de correction et reformulation IA discret (mode test)";
+              description = "Assistant de correction et reformulation IA discret";
               license = licenses.mit;
               platforms = supportedSystems;
               mainProgram = "tuxthographe";

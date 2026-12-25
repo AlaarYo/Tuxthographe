@@ -252,7 +252,7 @@ EOF
 [Desktop Entry]
 Type=Application
 Name=Tuxthographe
-Comment=Correcteur et reformulateur IA discret (mode test)
+Comment=Correcteur et reformulateur IA discret
 Exec=$STABLE_BIN --minimized --provider $PROVIDER
 Icon=tuxthographe
 Terminal=false
@@ -294,6 +294,6 @@ if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; the
 fi
 
 echo ""
-ok "Tuxthographe v${VERSION:-0.3.0-test} installé !"
+ok "Tuxthographe v${VERSION:-0.4.0} installé !"
 info "Pour mettre à jour plus tard : lance simplement  tuxthographe-update"
 info "Ou depuis un nouveau dossier  :  tuxthographe-update /chemin/vers/nouveau/Tuxthographe"

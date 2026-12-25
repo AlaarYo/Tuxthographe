@@ -4,7 +4,7 @@ Ce fichier permet à n'importe quelle IA (Claude Code, Gemini, Codex, Cursor, et
 
 ## Vue d'ensemble
 
-**Tuxthographe** (`v0.3.0-test`) est un assistant de correction et de reformulation IA discret, sensible au contexte applicatif, avec un **mode test** intégré (fenêtre de retour en 1 clic + export Markdown/JSON sanitisé).
+**Tuxthographe** (`v0.4.0`) est un assistant de correction et de reformulation IA discret, sobre, accessible (WCAG AA/AAA) et sensible au contexte applicatif, avec un **mode diagnostic / retour rapide** activable à la demande (export Markdown/JSON sanitisé).
 
 Configurations principales ciblées :
 - **Windows 11 + Google Gemini** (`win32_ops.py` + `gemini_client.py`)
@@ -44,9 +44,11 @@ tuxthographe/
   telemetry.py                  Sanitisation des secrets, OperationTrace, FeedbackReport, export .md & .json
   icon_art.py                   Génération Pillow/SVG/ICO du logo Tux Professeur
   tray_icon.py                  System tray pystray (clic gauche = Retour test en mode test)
-  toast.py                      Bulle d'état sans vol de focus (Windows & Linux)
-  feedback_ui.py                FeedbackDialog (popup 1-clic) + DebugReportsTab (onglet Retours & Debug)
-  ui.py                         Fenêtre principale CustomTkinter (6 onglets)
+  theme.py                        Système de thèmes WCAG 2.1 (Système, Clair, Sombre, Contraste élevé) & contraste mathématique
+  audio.py                        Signaux sonores discrets d'accessibilité (multi-OS, non-bloquant)
+  toast.py                        Bulle d'état accessible sans vol de focus (Windows & Linux)
+  feedback_ui.py                  FeedbackDialog + DebugReportsTab (vue Diagnostic & Rapports)
+  ui.py                           Fenêtre principale CustomTkinter (navigation latérale sobre, 6 vues)
   updater.py                    Détection d'installation/version locale et lancement de mise à jour
   logging_setup.py              Logs rotatifs tuxthographe.log
 
@@ -55,8 +57,9 @@ installers/
   nixos/                        install_nixos.sh, update_nixos.sh, uninstall_nixos.sh (LF strict, +x)
 
 tests/
-  test_core.py                  35 tests cœur (config, contexte, win32, Gemini, flux contrôleur)
-  test_v03.py                   22 tests v0.3 (Claude, OpenAI-compat, multi-provider, Linux ops, télémétrie, icône, updater/installateurs)
+  test_core.py                  Tests cœur (config, contexte, win32, Gemini, flux contrôleur)
+  test_v03.py                   Tests v0.3 (Claude, OpenAI-compat, multi-provider, Linux ops, télémétrie, icône, updater)
+  test_v04.py                   Tests v0.4 (WCAG AA/AAA, portabilité JSON, isolation moteurs LLM, parité OS, Undo, audio)
 ```
 
 ## Règles critiques à ne JAMAIS casser
