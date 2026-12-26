@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 _BARE_URL_RE = re.compile(r"^(https?://|www\.)\S+$", re.IGNORECASE)
 _WRAP_TAG_START_RE = re.compile(r"^\s*<texte>\s*\r?\n?", re.IGNORECASE)
@@ -89,6 +89,10 @@ class CorrectionResult:
     provider: str = ""
     raw_output: str = ""
     trace_id: str = ""
+    ttft_ms: int = 0
+    key_index: int = 0
+    attempts: list[dict[str, object]] = field(default_factory=list)
+    routing_decision: str = ""
 
 
 def normalize_provider_id(provider: str) -> str:

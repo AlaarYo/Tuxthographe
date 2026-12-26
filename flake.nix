@@ -21,9 +21,11 @@
             ps.pystray
             ps.pillow
             ps.requests
+            ps.httpx
             ps.pygobject3
             ps.xlib
           ]
+          ++ lib.optionals (ps ? h2) [ ps.h2 ]
           ++ lib.optionals (ps ? google-genai) [ ps.google-genai ]
         );
 

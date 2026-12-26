@@ -126,5 +126,559 @@ class TestPalier0SecurityAndCI(unittest.TestCase):
         self.assertTrue((REPO_ROOT / "docs" / "GUIDE_KEYSTORE_ANDROID.md").exists())
 
 
+class _MockHTTPServer:
+    """Serveur HTTP local multi-thread pour tester SSE, TTFT, 503, 429 et bascule fournisseur."""
+
+    def __init__(self, handler_fn) -> None:
+        import http.server
+        import threading
+
+        self.requests_log: list[dict] = []
+        self._lock = threading.Lock()
+        parent = self
+
+        class _Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, format, *args):  # noqa: A002
+                return
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0") or "0")
+                raw_body = self.rfile.read(length) if length > 0 else b""
+                entry = {
+                    "path": self.path,
+                    "headers": {k.lower(): v for k, v in self.headers.items()},
+                    "body": raw_body.decode("utf-8", errors="replace"),
+                }
+                with parent._lock:
+                    parent.requests_log.append(entry)
+                handler_fn(self, entry)
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self.port = self.server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self._thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self._thread.start()
+
+    def count(self) -> int:
+        with self._lock:
+            return len(self.requests_log)
+
+    def close(self) -> None:
+        self.server.shutdown()
+        self.server.server_close()
+        self._thread.join(timeout=2.0)
+
+
+def _send_sse_chunks(handler, chunks: list[str], delay_s: float = 0.0) -> None:
+    import time
+
+    handler.send_response(200)
+    handler.send_header("Content-Type", "text/event-stream")
+    handler.send_header("Cache-Control", "no-cache")
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+    for idx, chunk in enumerate(chunks):
+        if delay_s > 0 and idx > 0:
+            time.sleep(delay_s)
+        handler.wfile.write(chunk.encode("utf-8"))
+        handler.wfile.flush()
+
+
+def _send_json_error(handler, status: int, message: str) -> None:
+    import json
+
+    body = json.dumps({"error": {"code": status, "message": message}}).encode("utf-8")
+    handler.send_response(status)
+    handler.send_header("Content-Type", "application/json")
+    handler.send_header("Content-Length", str(len(body)))
+    handler.send_header("Connection", "close")
+    handler.end_headers()
+    handler.wfile.write(body)
+
+
+class TestPalier1CoreRoutingAndLatency(unittest.TestCase):
+    """Tests autonomes Palier 1 : HTTP/2 SSE, TTFT, multi-clés, routage, liste noire, UIA 50033."""
+
+    def test_p1_503_instant_failover_under_500ms(self) -> None:
+        import json
+        import time
+
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.http_transport import HTTPTransport
+        from tuxthographe.engines.gemini import GeminiEngine
+
+        def _handler(h, req):
+            if "gemini-4-hydrogen" in req["path"]:
+                _send_json_error(h, 503, "Service temporarily unavailable")
+                return
+            payload = json.dumps(
+                {
+                    "candidates": [{"content": {"parts": [{"text": "Texte corrigé vite."}]}}],
+                    "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5},
+                }
+            )
+            _send_sse_chunks(h, [f"data: {payload}\n\n"])
+
+        srv = _MockHTTPServer(_handler)
+        transport = HTTPTransport(http2=False)
+        try:
+            engine = GeminiEngine("AIzaFakeKey1234567890", base_url=srv.base_url, transport=transport)
+            mode = AppConfig().reformulate_mode
+            mode.model = "gemini-4-hydrogen"
+            mode.power_level = "low"
+
+            t0 = time.monotonic()
+            res = engine.process_text("text corigé", mode, "sys", timeout_s=10.0, ttft_timeout_s=2.0)
+            elapsed_ms = (time.monotonic() - t0) * 1000
+
+            self.assertEqual(res.text, "Texte corrigé vite.")
+            self.assertEqual(res.model, "gemini-3.6-flash")
+            self.assertLess(elapsed_ms, 500.0, f"503 failover trop lent : {elapsed_ms:.1f} ms")
+            self.assertEqual(len(res.attempts), 2)
+            self.assertEqual(res.attempts[0]["http_status"], 503)
+            self.assertEqual(res.attempts[1]["http_status"], 200)
+        finally:
+            transport.close()
+            srv.close()
+
+    def test_p1_silent_server_ttft_timeout_and_failover(self) -> None:
+        import json
+        import threading
+        import time
+
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.http_transport import HTTPTransport
+        from tuxthographe.engines.gemini import GeminiEngine
+
+        cfg = AppConfig()
+        self.assertGreaterEqual(cfg.ttft_timeout_s, 4.0)
+        self.assertLessEqual(cfg.ttft_timeout_s, 5.0)
+
+        release_hang = threading.Event()
+
+        def _handler(h, req):
+            if "gemini-4-hydrogen" in req["path"]:
+                release_hang.wait(timeout=5.0)
+                return
+            payload = json.dumps(
+                {
+                    "candidates": [{"content": {"parts": [{"text": "Réponse secours TTFT."}]}}],
+                    "usageMetadata": {"promptTokenCount": 8, "candidatesTokenCount": 4},
+                }
+            )
+            _send_sse_chunks(h, [f"data: {payload}\n\n"])
+
+        srv = _MockHTTPServer(_handler)
+        transport = HTTPTransport(http2=False)
+        try:
+            engine = GeminiEngine("AIzaFakeKey1234567890", base_url=srv.base_url, transport=transport)
+            mode = cfg.reformulate_mode
+            mode.model = "gemini-4-hydrogen"
+            mode.power_level = "minimal"
+
+            t0 = time.monotonic()
+            res = engine.process_text("bonjour", mode, "sys", timeout_s=10.0, ttft_timeout_s=0.45)
+            elapsed_ms = (time.monotonic() - t0) * 1000
+
+            self.assertEqual(res.text, "Réponse secours TTFT.")
+            self.assertEqual(res.model, "gemini-3.6-flash")
+            self.assertLess(elapsed_ms, 2500.0, f"TTFT failover trop lent : {elapsed_ms:.1f} ms")
+            self.assertEqual(len(res.attempts), 2)
+            self.assertEqual(res.attempts[0]["error_code"], "TUX-API-TIMEOUT")
+            self.assertEqual(res.attempts[1]["outcome"], "success")
+        finally:
+            release_hang.set()
+            transport.close()
+            srv.close()
+
+    def test_p1_long_sse_stream_completes_without_ttft_timeout(self) -> None:
+        import json
+
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.http_transport import HTTPTransport
+        from tuxthographe.engines.claude import ClaudeEngine
+        from tuxthographe.engines.gemini import GeminiEngine
+        from tuxthographe.engines.openai_compat import OpenAICompatibleEngine
+
+        def _handler(h, req):
+            path = req["path"]
+            if "streamGenerateContent" in path:
+                chunks = [
+                    f"data: {json.dumps({'candidates': [{'content': {'parts': [{'text': part}]}}]})}\n\n"
+                    for part in ("Bonjour ", "tout ", "le ", "monde !")
+                ]
+                _send_sse_chunks(h, chunks, delay_s=0.18)
+            elif path.endswith("/messages"):
+                chunks = [
+                    "event: message_start\ndata: "
+                    + json.dumps({"type": "message_start", "message": {"model": "claude-haiku-5-5", "usage": {"input_tokens": 11}}})
+                    + "\n\n",
+                    "event: content_block_delta\ndata: "
+                    + json.dumps({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Salut "}})
+                    + "\n\n",
+                    "event: content_block_delta\ndata: "
+                    + json.dumps({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Claude "}})
+                    + "\n\n",
+                    "event: content_block_delta\ndata: "
+                    + json.dumps({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "SSE."}})
+                    + "\n\n",
+                    "event: message_delta\ndata: "
+                    + json.dumps({"type": "message_delta", "usage": {"output_tokens": 6}})
+                    + "\n\n",
+                ]
+                _send_sse_chunks(h, chunks, delay_s=0.18)
+            elif path.endswith("/chat/completions"):
+                chunks = [
+                    f"data: {json.dumps({'model': 'gpt-4o-mini', 'choices': [{'delta': {'content': part}}]})}\n\n"
+                    for part in ("Hello ", "OpenAI ", "SSE.")
+                ] + ["data: [DONE]\n\n"]
+                _send_sse_chunks(h, chunks, delay_s=0.18)
+            else:
+                _send_json_error(h, 404, "unknown path")
+
+        srv = _MockHTTPServer(_handler)
+        transport = HTTPTransport(http2=False)
+        try:
+            # Durée totale ~0.54s > ttft_timeout_s=0.35s : doit compléter sur les 3 moteurs !
+            gem = GeminiEngine("AIzaFakeKey1234567890", base_url=srv.base_url, transport=transport)
+            m_fast = AppConfig().fast_mode
+            r_gem = gem.process_text("bonjour", m_fast, "sys", timeout_s=5.0, ttft_timeout_s=0.35)
+            self.assertEqual(r_gem.text, "Bonjour tout le monde !")
+
+            cla = ClaudeEngine("sk-ant-fake-key-12345", base_url=srv.base_url, transport=transport)
+            m_cla = AppConfig().fast_mode
+            m_cla.model = "claude-haiku-5-5"
+            m_cla.provider = "claude"
+            r_cla = cla.process_text("salut", m_cla, "sys", timeout_s=5.0, ttft_timeout_s=0.35)
+            self.assertEqual(r_cla.text, "Salut Claude SSE.")
+            self.assertEqual(r_cla.input_tokens, 11)
+            self.assertEqual(r_cla.output_tokens, 6)
+
+            oai = OpenAICompatibleEngine("sk-fake-openai-12345", base_url=srv.base_url, transport=transport)
+            m_oai = AppConfig().fast_mode
+            m_oai.model = "gpt-4o-mini"
+            m_oai.provider = "openai_compatible"
+            r_oai = oai.process_text("hello", m_oai, "sys", timeout_s=5.0, ttft_timeout_s=0.35)
+            self.assertEqual(r_oai.text, "Hello OpenAI SSE.")
+        finally:
+            transport.close()
+            srv.close()
+
+    def test_p1_key_pool_rpm_vs_daily_and_provider_failover(self) -> None:
+        import json
+
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.http_transport import HTTPTransport
+        from tuxthographe.core.key_pool import KeyPoolManager, classify_quota_kind
+        from tuxthographe.core.routing import HybridRouter
+        from tuxthographe.engines.claude import ClaudeEngine
+        from tuxthographe.engines.gemini import GeminiEngine
+        from tuxthographe.engines.registry import LLMEngineRegistry
+
+        kind_rpm, ttl_rpm = classify_quota_kind(429, "Rate limit exceeded (RPM)")
+        kind_day, ttl_day = classify_quota_kind(429, "RESOURCE_EXHAUSTED: GenerateRequestsPerModelPerDay")
+        self.assertEqual(kind_rpm, "rpm")
+        self.assertEqual(kind_day, "daily")
+        self.assertGreater(ttl_day, ttl_rpm)
+        self.assertGreaterEqual(ttl_day, 3600.0)
+
+        def _handler(h, req):
+            path = req["path"]
+            hdrs = req["headers"]
+            if "streamGenerateContent" in path:
+                gkey = hdrs.get("x-goog-api-key", "")
+                if gkey == "AIzaKeyRPM1111111111111":
+                    _send_json_error(h, 429, "Rate limit per minute exceeded")
+                    return
+                if gkey == "AIzaKeyDAY2222222222222":
+                    _send_json_error(h, 429, "Quota exceeded PerDay limit")
+                    return
+                payload = json.dumps({"candidates": [{"content": {"parts": [{"text": "OK Gemini Key3."}]}}]})
+                _send_sse_chunks(h, [f"data: {payload}\n\n"])
+                return
+            if path.endswith("/messages"):
+                chunks = [
+                    "event: content_block_delta\ndata: "
+                    + json.dumps({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "Secours Claude OK."}})
+                    + "\n\n",
+                ]
+                _send_sse_chunks(h, chunks)
+                return
+            _send_json_error(h, 404, "unknown")
+
+        srv = _MockHTTPServer(_handler)
+        transport = HTTPTransport(http2=False)
+        try:
+            # 1) Rotation Clé #1 (RPM) & Clé #2 (PerDay) -> Clé #3 OK
+            cfg = AppConfig(active_provider="gemini", auto_provider_fallback=True)
+            cfg.set_provider_api_keys(
+                "gemini",
+                ["AIzaKeyRPM1111111111111", "AIzaKeyDAY2222222222222", "AIzaKeyOK33333333333333"],
+            )
+            cfg.set_provider_api_keys("claude", ["sk-ant-BackupClaude12345"])
+            reg = LLMEngineRegistry(
+                cfg,
+                gemini_engine=GeminiEngine(base_url=srv.base_url, transport=transport),
+                claude_engine=ClaudeEngine(base_url=srv.base_url, transport=transport),
+            )
+            pool = KeyPoolManager()
+            router = HybridRouter(registry=reg, key_pool=pool)
+
+            res = router.process_text("bonjour", cfg.fast_mode, "sys", cfg, timeout_s=5.0)
+            self.assertEqual(res.provider, "gemini")
+            self.assertEqual(res.text, "OK Gemini Key3.")
+            self.assertEqual(res.key_index, 2)
+            self.assertEqual(pool.get_key_status("gemini", "AIzaKeyRPM1111111111111")["status"], "cooldown_rpm")
+            self.assertEqual(pool.get_key_status("gemini", "AIzaKeyDAY2222222222222")["status"], "cooldown_daily")
+
+            # Appel suivant saute directement Clé #1 et Clé #2 (1 seul appel réseau !)
+            before = srv.count()
+            res2 = router.process_text("rebonjour", cfg.fast_mode, "sys", cfg, timeout_s=5.0)
+            self.assertEqual(res2.key_index, 2)
+            self.assertEqual(srv.count() - before, 1)
+
+            # 2) Épuisement total Gemini -> bascule automatique sur Claude
+            cfg2 = AppConfig(active_provider="gemini", auto_provider_fallback=True)
+            cfg2.set_provider_api_keys("gemini", ["AIzaKeyRPM1111111111111", "AIzaKeyDAY2222222222222"])
+            cfg2.set_provider_api_keys("claude", ["sk-ant-BackupClaude12345"])
+            res3 = router.process_text("test cross", cfg2.fast_mode, "sys", cfg2, timeout_s=5.0)
+            self.assertEqual(res3.provider, "claude")
+            self.assertEqual(res3.text, "Secours Claude OK.")
+            self.assertIn("gemini → claude", res3.fallback_note)
+        finally:
+            transport.close()
+            srv.close()
+
+    def test_p1_privacy_blacklist_and_private_strict_zero_network_calls(self) -> None:
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.error_catalog import TuxCatalogError
+        from tuxthographe.core.http_transport import HTTPTransport
+        from tuxthographe.core.routing import HybridRouter
+        from tuxthographe.engines.gemini import GeminiEngine
+        from tuxthographe.engines.registry import LLMEngineRegistry
+
+        def _handler(h, req):
+            _send_json_error(h, 500, "Should never be reached!")
+
+        srv = _MockHTTPServer(_handler)
+        transport = HTTPTransport(http2=False)
+        try:
+            cfg = AppConfig(active_provider="gemini", privacy_blacklist_enabled=True)
+            cfg.set_provider_api_keys("gemini", ["AIzaFakeKey1234567890"])
+            reg = LLMEngineRegistry(cfg, gemini_engine=GeminiEngine(base_url=srv.base_url, transport=transport))
+            router = HybridRouter(registry=reg)
+
+            cases = [
+                ("keepassxc.exe", "Base.kdbx", ""),
+                ("chrome.exe", "Bitwarden Web", "https://vault.bitwarden.com"),
+                ("firefox.exe", "Impôts", "https://www.impots.gouv.fr"),
+                ("msedge.exe", "Ameli - Mon compte", ""),
+                ("chrome.exe", "Doctolib - RDV", ""),
+                ("Signal.exe", "Signal", ""),
+                ("chrome.exe", "Ma banque en ligne", ""),
+            ]
+            for exe, title, url in cases:
+                with self.subTest(exe=exe, title=title, url=url):
+                    with self.assertRaises(TuxCatalogError) as ctx:
+                        router.process_text(
+                            "secret", cfg.fast_mode, "sys", cfg, exe_name=exe, window_title=title, url=url
+                        )
+                    self.assertEqual(ctx.exception.code, "TUX-PRIV-BLOCK")
+
+            # Politique private_strict
+            cfg_priv = AppConfig(active_provider="gemini", routing_policy="private_strict")
+            cfg_priv.set_provider_api_keys("gemini", ["AIzaFakeKey1234567890"])
+            with self.assertRaises(TuxCatalogError) as ctx_priv:
+                router.process_text("privé", cfg_priv.fast_mode, "sys", cfg_priv, exe_name="notepad.exe")
+            self.assertEqual(ctx_priv.exception.code, "TUX-LOC-UNAVAIL")
+
+            # Mode hors-ligne
+            offline_router = HybridRouter(registry=reg, network_probe=lambda: False)
+            with self.assertRaises(TuxCatalogError) as ctx_off:
+                offline_router.process_text("hors ligne", cfg.fast_mode, "sys", cfg, exe_name="notepad.exe")
+            self.assertEqual(ctx_off.exception.code, "TUX-NET-OFF")
+
+            self.assertEqual(srv.count(), 0, "Aucun appel réseau ne doit partir !")
+        finally:
+            transport.close()
+            srv.close()
+
+    def test_p1_uia_50033_surgical_rules(self) -> None:
+        import queue
+        from unittest.mock import MagicMock
+
+        from test_core import FakeOps
+
+        from tuxthographe import win32_ops
+        from tuxthographe.config import AppConfig
+        from tuxthographe.controller import TuxthographeController
+        from tuxthographe.core.uia_rules import should_allow_zero_selection_fallback
+        from tuxthographe.llm_common import CorrectionResult
+
+        self.assertTrue(should_allow_zero_selection_fallback("uia_type_50033", "Discord.exe", "", "chat")[0])
+        self.assertTrue(should_allow_zero_selection_fallback("uia_type_50033", "Antigravity.exe", "", "ai_prompt")[0])
+        self.assertFalse(should_allow_zero_selection_fallback("uia_type_50033", "explorer.exe", "", "default")[0])
+        self.assertFalse(should_allow_zero_selection_fallback("uia_type_50033", "chrome.exe", "", "forum")[0])
+        self.assertFalse(should_allow_zero_selection_fallback("uia_type_50033", "chrome.exe", "", "default")[0])
+        self.assertTrue(should_allow_zero_selection_fallback("uia_type_50033", "chrome.exe", "", "chat")[0])
+
+        def _run(exe: str, title: str, text: str):
+            ops = FakeOps(exe_name=exe, title=title, selected_text="", all_text=text, editable=(False, "uia_type_50033"))
+            fake_gem = MagicMock()
+            fake_gem.process_text.return_value = CorrectionResult(text="Corrigé.", model="m", latency_ms=10)
+            cfg = AppConfig(api_key="AIzaFakeKey1234567890", persist_history=False)
+            ctrl = TuxthographeController(config=cfg, ui_queue=queue.Queue(), gemini_engine=fake_gem, ops_module=ops, async_restore=False)
+            entry = ctrl.handle_hotkey("fast")
+            return entry, ops, fake_gem, ctrl.telemetry.get_recent_traces(1)[0]
+
+        # Autorisé sur Discord.exe et Antigravity.exe
+        e1, o1, g1, _t1 = _run("Discord.exe", "#general - Discord", "salut")
+        self.assertIsNotNone(e1)
+        self.assertTrue(e1.used_zero_selection)
+        self.assertEqual(g1.process_text.call_count, 1)
+
+        e2, _o2, g2, _t2 = _run("Antigravity.exe", "Workspace - Antigravity", "mon prompt")
+        self.assertIsNotNone(e2)
+        self.assertEqual(g2.process_text.call_count, 1)
+
+        # Garde-fou trop long sur Discord.exe -> VK_RIGHT + 0 appel LLM
+        e_long, o_long, g_long, t_long = _run("Discord.exe", "#general - Discord", "mot " * 900)
+        self.assertIsNone(e_long)
+        self.assertIn(f"KEY_{win32_ops.VK_RIGHT}", o_long.keys_sent)
+        self.assertEqual(g_long.process_text.call_count, 0)
+        self.assertEqual(t_long.zero_selection_guard, "too_long")
+
+        # Refusé sur explorer.exe et chrome.exe hors chat/ai_prompt
+        for exe, title in (("explorer.exe", "Documents"), ("chrome.exe", "Wikipedia - Google Chrome")):
+            e_bad, o_bad, g_bad, t_bad = _run(exe, title, "texte page")
+            self.assertIsNone(e_bad)
+            self.assertNotIn("Ctrl+A", o_bad.keys_sent)
+            self.assertEqual(g_bad.process_text.call_count, 0)
+            self.assertEqual(t_bad.error_code, "TUX-UIA-BLOCK")
+
+    def test_p1_dpapi_multikey_roundtrip_v04_migration_and_mail_pro_keywords(self) -> None:
+        import tempfile
+
+        from tuxthographe import win32_ops
+        from tuxthographe.config import (
+            AppConfig,
+            DPAPI_PREFIX,
+            PROFILES_SCHEMA_VERSION,
+            export_portable_config,
+            import_portable_config,
+            load_config,
+            save_config,
+        )
+        from tuxthographe.context import resolve_profile
+        from tuxthographe.telemetry import sanitize_secrets
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "config.json"
+            cfg = AppConfig()
+            cfg.set_provider_api_keys("gemini", ["AIzaGemKey11111111111", "AIzaGemKey22222222222"])
+            cfg.set_provider_api_keys("claude", ["sk-ant-Cla11111111111", "sk-ant-Cla22222222222"])
+            save_config(cfg, path)
+            raw = path.read_text(encoding="utf-8")
+            if win32_ops.IS_WINDOWS:
+                self.assertIn(DPAPI_PREFIX, raw)
+                self.assertNotIn("AIzaGemKey11111111111", raw)
+                self.assertNotIn("AIzaGemKey22222222222", raw)
+                self.assertNotIn("sk-ant-Cla22222222222", raw)
+
+            loaded = load_config(path)
+            self.assertEqual(loaded.get_stored_api_keys("gemini"), ["AIzaGemKey11111111111", "AIzaGemKey22222222222"])
+            self.assertEqual(loaded.get_stored_api_keys("claude"), ["sk-ant-Cla11111111111", "sk-ant-Cla22222222222"])
+            self.assertEqual(loaded.api_key, "AIzaGemKey11111111111")
+
+            # Export / import portable sans fuite
+            exported = export_portable_config(loaded)
+            self.assertEqual(exported["provider_api_key_pools"], {})
+            self.assertEqual(exported["provider_api_keys"], {})
+            self.assertEqual(exported["api_key"], "")
+
+            cur = AppConfig()
+            cur.set_provider_api_keys("gemini", ["AIzaLocalKeep12345678"])
+            incoming = dict(exported)
+            incoming["provider_api_key_pools"] = {"claude": [f"{DPAPI_PREFIX}FOREIGNKEY123456==", "sk-ant-PlainIn12345"]}
+            merged, ignored = import_portable_config(cur, incoming)
+            self.assertEqual(ignored, 1)
+            self.assertEqual(merged.get_stored_api_keys("gemini"), ["AIzaLocalKeep12345678"])
+            self.assertEqual(merged.get_stored_api_keys("claude"), ["sk-ant-PlainIn12345"])
+
+            # Sanitisation télémétrie sur pools
+            san = sanitize_secrets(loaded.to_dict(encrypt_api_key=False))
+            self.assertEqual(san["provider_api_key_pools"]["gemini"], ["[CONFIGURÉE]", "[CONFIGURÉE]"])
+
+        # Migration transparente v0.4 -> v0.5 (PROFILES_SCHEMA_VERSION=3 + mots-clés mail_pro)
+        v04_data = {
+            "api_key": "AIzaLegacyV04Key12345678",
+            "profiles_schema_version": 2,
+            "profiles": [
+                {"id": "mail_pro", "label": "Mail / Pro", "keywords": ["outlook", "gmail"], "instruction": "Mail."},
+                {"id": "default", "label": "Général", "keywords": [], "instruction": "Général."},
+            ],
+        }
+        migrated = AppConfig.from_dict(v04_data)
+        self.assertEqual(migrated.profiles_schema_version, PROFILES_SCHEMA_VERSION)
+        self.assertEqual(migrated.get_stored_api_keys("gemini"), ["AIzaLegacyV04Key12345678"])
+        for kw in ("messagerie", "webmail", "courriel", "roundcube", "zimbra", "sogo"):
+            with self.subTest(mail_kw=kw):
+                prof = resolve_profile("firefox.exe", f"Ma {kw} universitaire", "", migrated.profiles)
+                self.assertEqual(prof.id, "mail_pro")
+
+    def test_p1_error_catalog_and_paragraph_chunking(self) -> None:
+        from tuxthographe.core.error_catalog import ERROR_CATALOG, classify_exception, format_catalog_error
+        from tuxthographe.core.http_transport import TTFTTimeoutError
+        from tuxthographe.core.routing import split_text_into_paragraph_chunks
+
+        expected_codes = (
+            "TUX-API-401",
+            "TUX-API-402",
+            "TUX-API-404",
+            "TUX-API-429",
+            "TUX-API-503",
+            "TUX-API-TIMEOUT",
+            "TUX-API-KEY-MISSING",
+            "TUX-API-EMPTY",
+            "TUX-NET-OFF",
+            "TUX-NET-DNS",
+            "TUX-PRIV-BLOCK",
+            "TUX-OS-ADMIN",
+            "TUX-UIA-BLOCK",
+            "TUX-LOC-OOM",
+            "TUX-LOC-UNAVAIL",
+        )
+        for code in expected_codes:
+            self.assertIn(code, ERROR_CATALOG)
+        self.assertEqual(classify_exception(TTFTTimeoutError(4.5, 4600)).code, "TUX-API-TIMEOUT")
+        self.assertEqual(classify_exception(RuntimeError("401 invalid api key")).code, "TUX-API-401")
+        self.assertIn("[TUX-API-429]", format_catalog_error(RuntimeError("429 quota exceeded")))
+
+        # Chunking par paragraphes entiers > 6000 caractères
+        para = "Ceci est un paragraphe de test français bien formé.\n" * 40
+        long_text = "\n\n".join([para.strip()] * 5)
+        self.assertGreater(len(long_text), 6000)
+        chunks = split_text_into_paragraph_chunks(long_text, max_chars=6000)
+        self.assertGreaterEqual(len(chunks), 2)
+        reconstructed = "".join(body + sep for body, sep in chunks)
+        self.assertEqual(reconstructed, long_text)
+        for body, _sep in chunks:
+            self.assertLessEqual(len(body), 6000)
+
+    def test_p1_modular_imports_and_backward_compat(self) -> None:
+        from tuxthographe import claude_client, gemini_client, llm_factory, openai_compat_client
+        from tuxthographe.core import error_catalog, http_transport, key_pool, privacy, routing, uia_rules
+        from tuxthographe.engines import claude, gemini, openai_compat, registry
+
+        self.assertIs(gemini_client.GeminiEngine, gemini.GeminiEngine)
+        self.assertIs(claude_client.ClaudeEngine, claude.ClaudeEngine)
+        self.assertIs(openai_compat_client.OpenAICompatibleEngine, openai_compat.OpenAICompatibleEngine)
+        self.assertIs(llm_factory.LLMEngineRegistry, registry.LLMEngineRegistry)
+        for mod in (error_catalog, http_transport, key_pool, privacy, routing, uia_rules):
+            self.assertIsNotNone(mod)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,8 @@ _SENSITIVE_KEY_TOKENS = (
     "api_key",
     "apikey",
     "provider_api_keys",
+    "provider_api_key_pools",
+    "api_key_pool",
     "x-api-key",
     "authorization",
     "secret",
@@ -80,10 +82,17 @@ def sanitize_secrets(data: Any, extra_secrets: Iterable[str] = ()) -> Any:
             key_low = str(k).lower()
             if any(tok in key_low for tok in _SENSITIVE_KEY_TOKENS):
                 if isinstance(v, dict):
-                    cleaned[str(k)] = {
-                        sub_k: ("[CONFIGURÉE]" if sub_v else "")
-                        for sub_k, sub_v in v.items()
-                    }
+                    sanitized_dict: dict[str, Any] = {}
+                    for sub_k, sub_v in v.items():
+                        if isinstance(sub_v, (list, tuple)):
+                            sanitized_dict[str(sub_k)] = [
+                                "[CONFIGURÉE]" if item else "" for item in sub_v
+                            ]
+                        else:
+                            sanitized_dict[str(sub_k)] = "[CONFIGURÉE]" if sub_v else ""
+                    cleaned[str(k)] = sanitized_dict
+                elif isinstance(v, (list, tuple)):
+                    cleaned[str(k)] = ["[MASQUÉ]" if item else "" for item in v]
                 elif v:
                     cleaned[str(k)] = "[MASQUÉ]"
                 else:
@@ -172,10 +181,15 @@ class OperationTrace:
     # Résultat & erreurs
     outcome: str = "started"  # success | unchanged | clipboard_fallback | pasted_on_return | aborted | error | cancelled
     toast_message: str = ""
+    error_code: str = ""
     error_type: str = ""
     error_message: str = ""
     error_friendly: str = ""
     error_traceback: str = ""
+    ttft_ms: int = 0
+    key_index: int = -1
+    routing_decision: str = ""
+    attempts: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         if not self.timestamp_iso or not self.local_time:
@@ -503,10 +517,22 @@ class TelemetryManager:
             pid: bool(config.get_stored_api_key(pid))
             for pid in ("gemini", "claude", "openai_compatible")
         }
+        stored_key_counts = {
+            pid: len(config.get_stored_api_keys(pid))
+            if hasattr(config, "get_stored_api_keys")
+            else (1 if config.get_stored_api_key(pid) else 0)
+            for pid in ("gemini", "claude", "openai_compatible")
+        }
 
         cfg_summary = {
             "active_provider": config.active_provider,
             "openai_base_url": config.openai_base_url,
+            "ttft_timeout_s": getattr(config, "ttft_timeout_s", 4.5),
+            "routing_policy": getattr(config, "routing_policy", "auto"),
+            "auto_provider_fallback": bool(getattr(config, "auto_provider_fallback", True)),
+            "privacy_blacklist_enabled": bool(getattr(config, "privacy_blacklist_enabled", True)),
+            "privacy_blacklist_count": len(getattr(config, "privacy_blacklist_apps", ()))
+            + len(getattr(config, "privacy_blacklist_keywords", ())),
             "test_mode": config.test_mode,
             "feedback_hotkey": config.feedback_hotkey,
             "fast_mode": {
@@ -541,6 +567,7 @@ class TelemetryManager:
             "accessible_diff_markers": config.accessible_diff_markers,
             "reduced_motion": config.reduced_motion,
             "stored_api_keys_present": stored_keys,
+            "stored_api_key_counts": stored_key_counts,
             "env_api_keys_present": env_keys,
             "profiles": [
                 {"id": p.id, "label": p.label, "keywords_count": len(p.keywords)}
@@ -725,9 +752,14 @@ class TelemetryManager:
                             f"paste_ok=`{lt.get('paste_ok')}`, zero_sel=`{lt.get('zero_selection_used')}`, "
                             f"win_changed=`{lt.get('window_changed')}`, tab_changed=`{lt.get('tab_changed')}`"
                         )
-                    if lt.get("error_friendly") or lt.get("error_message"):
+                    if lt.get("error_friendly") or lt.get("error_message") or lt.get("error_code"):
+                        code_prefix = f"[{lt.get('error_code')}] " if lt.get("error_code") else ""
                         lines.append(
-                            f"- **Erreur :** `{lt.get('error_type', '')}` — {lt.get('error_friendly') or lt.get('error_message')}"
+                            f"- **Erreur :** `{code_prefix}{lt.get('error_type', '')}` — {lt.get('error_friendly') or lt.get('error_message')}"
+                        )
+                    if lt.get("attempts"):
+                        lines.append(
+                            f"- **Tentatives de routage :** `{json.dumps(lt.get('attempts'), ensure_ascii=False)}`"
                         )
                     if fb.include_texts and (lt.get("original_text") or lt.get("corrected_text")):
                         orig = str(lt.get("original_text") or "")
