@@ -932,7 +932,7 @@ class TuxthographeApp:
         self._sandbox_input.pack(fill="x", padx=16, pady=(2, 10))
         self._sandbox_input.insert(
             "1.0",
-            "salut je voudrait savoir si ta recu mon mail d hier psk g pas eu de reponce tkt c pas urgent",
+            "Chacque faute d ortographe en francais et un marqeur social inportant entre les diferente classe social. Corigé ses faute floute ces différances.",
         )
         self._sandbox_input.bind("<Control-Return>", lambda _e: self._run_sandbox("fast"))
 
@@ -2409,6 +2409,14 @@ class TuxthographeApp:
         self._flush_all_fields()
         mode = self._draft_config.get_mode(self._current_mode_tab)
         profile = self._draft_config.get_profile_by_id(self._current_profile_id)
+        fp_examples = (
+            self._draft_config.get_style_footprint_examples(profile.id)
+            if (
+                self._current_mode_tab == "reformulate"
+                and getattr(self._draft_config, "style_footprint_enabled", False)
+            )
+            else []
+        )
         rendered = render_system_prompt(
             mode_cfg=mode,
             profile=profile,
@@ -2417,6 +2425,8 @@ class TuxthographeApp:
             window_title="Instagram • Direct - Google Chrome" if profile.id == "chat" else "Fenêtre exemple",
             url="https://www.instagram.com/direct/" if profile.id == "chat" else "",
             include_window_title=self._draft_config.send_window_title_to_ai,
+            natural_style_enabled=bool(getattr(self._draft_config, "natural_style_enabled", True)),
+            style_footprint_examples=fp_examples,
         )
         full_text = rendered + "\n\n--- Message utilisateur encapsulé ---\n<texte>\n[ton texte ici]\n</texte>"
 

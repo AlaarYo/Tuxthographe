@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from tuxthographe.core.natural_style import clean_llm_typography
+
 _BARE_URL_RE = re.compile(r"^(https?://|www\.)\S+$", re.IGNORECASE)
 _WRAP_TAG_START_RE = re.compile(r"^\s*<texte>\s*\r?\n?", re.IGNORECASE)
 _WRAP_TAG_END_RE = re.compile(r"\r?\n?\s*</texte>\s*$", re.IGNORECASE)
@@ -93,6 +95,9 @@ class CorrectionResult:
     key_index: int = 0
     attempts: list[dict[str, object]] = field(default_factory=list)
     routing_decision: str = ""
+    used_surgical_patch: bool = False
+    surgical_patch_count: int = 0
+    style_metrics: dict[str, object] = field(default_factory=dict)
 
 
 def normalize_provider_id(provider: str) -> str:
@@ -189,9 +194,15 @@ def preserve_surrounding_whitespace(original: str, corrected: str) -> str:
     return f"{leading}{corrected.strip()}{trailing}"
 
 
-def finalize_llm_output(original_text: str, raw_output: str) -> str:
-    """Nettoie les balises parasites éventuelles et préserve les espaces extérieurs."""
+def finalize_llm_output(
+    original_text: str,
+    raw_output: str,
+    *,
+    natural_style_cleanup: bool = True,
+) -> str:
+    """Nettoie les balises/tics typographiques parasites et préserve les espaces extérieurs."""
     cleaned_input = original_text.strip()
     stripped = strip_wrapper_tags(cleaned_input, raw_output)
     stripped = strip_outer_code_fence(cleaned_input, stripped)
+    stripped = clean_llm_typography(cleaned_input, stripped, enabled=natural_style_cleanup)
     return preserve_surrounding_whitespace(original_text, stripped)

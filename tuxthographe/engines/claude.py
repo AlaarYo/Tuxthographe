@@ -409,6 +409,7 @@ class ClaudeEngine:
         key_index: int = 0,
         timeout_s: float = 35.0,
         ttft_timeout_s: float = 4.0,
+        natural_style_cleanup: bool = True,
     ) -> tuple[CorrectionResult, AttemptMetric]:
         """Exécute UNE tentative stricte Claude SSE (pour HybridRouter)."""
         model_name = (mode_cfg.model or "").strip()
@@ -426,7 +427,11 @@ class ClaudeEngine:
         if not raw_output.strip():
             raise RuntimeError("Réponse vide renvoyée par Claude.")
 
-        final_text = finalize_llm_output(text, raw_output)
+        final_text = finalize_llm_output(
+            text,
+            raw_output,
+            natural_style_cleanup=natural_style_cleanup,
+        )
         res = CorrectionResult(
             text=final_text,
             model=actual_model,

@@ -36,6 +36,7 @@ from tuxthographe.core.error_catalog import (
 )
 from tuxthographe.core.http_transport import get_shared_transport
 from tuxthographe.core.key_pool import KeyPoolManager
+from tuxthographe.core.natural_style import analyze_style_metrics
 from tuxthographe.core.routing import HybridRouter
 from tuxthographe.core.uia_rules import should_allow_zero_selection_fallback
 from tuxthographe.engines.claude import ANTHROPIC_API_BASE, ClaudeEngine
@@ -1092,6 +1093,11 @@ class TuxthographeController:
             self._emit_toast(f"{action_word} ({win_ctx.display_source})…", "working")
 
             # 7. Construit le prompt système contextualisé et appelle le moteur LLM.
+            fp_examples = (
+                self.config.get_style_footprint_examples(win_ctx.profile_id)
+                if (mode_name == "reformulate" and getattr(self.config, "style_footprint_enabled", False))
+                else []
+            )
             system_prompt = render_system_prompt(
                 mode_cfg=mode_cfg,
                 profile=profile,
@@ -1100,6 +1106,8 @@ class TuxthographeController:
                 window_title=win_ctx.window_title,
                 url=win_ctx.url,
                 include_window_title=self.config.send_window_title_to_ai,
+                natural_style_enabled=bool(getattr(self.config, "natural_style_enabled", True)),
+                style_footprint_examples=fp_examples,
             )
             trace.system_prompt = system_prompt
             timeout_s = self.config.get_timeout_s(mode_name)
@@ -1122,6 +1130,7 @@ class TuxthographeController:
                 direct_mock=use_direct_mock,
             )
             trace.timings_ms["llm_ms"] = int((time.monotonic() - t_llm) * 1000)
+            result.style_metrics = analyze_style_metrics(text, result.text).to_dict()
 
             trace.provider = getattr(result, "provider", "") or provider_id
             trace.actual_model = result.model
@@ -1380,6 +1389,11 @@ class TuxthographeController:
             "default": ("notepad.exe", "Sans titre - Bloc-notes", ""),
         }
         app_name, title, url = fake_apps.get(profile.id, ("test.exe", profile.label, ""))
+        fp_examples = (
+            cfg.get_style_footprint_examples(profile.id)
+            if (mode_name == "reformulate" and getattr(cfg, "style_footprint_enabled", False))
+            else []
+        )
         system_prompt = render_system_prompt(
             mode_cfg=mode_cfg,
             profile=profile,
@@ -1388,6 +1402,8 @@ class TuxthographeController:
             window_title=title,
             url=url,
             include_window_title=cfg.send_window_title_to_ai,
+            natural_style_enabled=bool(getattr(cfg, "natural_style_enabled", True)),
+            style_footprint_examples=fp_examples,
         )
 
         t_start = time.monotonic()
@@ -1424,6 +1440,7 @@ class TuxthographeController:
                 direct_mock=use_direct_mock,
                 isolate_engines=is_override,
             )
+            result.style_metrics = analyze_style_metrics(text, result.text).to_dict()
             trace.provider = getattr(result, "provider", "") or provider_id
             trace.actual_model = result.model
             trace.corrected_text = result.text

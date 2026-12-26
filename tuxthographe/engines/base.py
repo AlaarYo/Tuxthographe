@@ -33,6 +33,7 @@ class LLMEngineProtocol(Protocol):
         key_index: int = 0,
         timeout_s: float = 35.0,
         ttft_timeout_s: float = 4.0,
+        natural_style_cleanup: bool = True,
     ) -> tuple[CorrectionResult, AttemptMetric]:
         ...
 

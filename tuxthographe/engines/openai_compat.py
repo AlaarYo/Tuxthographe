@@ -136,6 +136,7 @@ class OpenAICompatibleEngine:
         key_index: int = 0,
         timeout_s: float = 35.0,
         ttft_timeout_s: float = 4.0,
+        natural_style_cleanup: bool = True,
     ) -> tuple[CorrectionResult, AttemptMetric]:
         """Exécute UNE tentative stricte OpenAI-compat SSE (pour HybridRouter)."""
         model_name = (mode_cfg.model or "").strip()
@@ -199,7 +200,11 @@ class OpenAICompatibleEngine:
         if not raw_output.strip():
             raise RuntimeError("Réponse vide renvoyée par le serveur OpenAI-compatible.")
 
-        final_text = finalize_llm_output(text, raw_output)
+        final_text = finalize_llm_output(
+            text,
+            raw_output,
+            natural_style_cleanup=natural_style_cleanup,
+        )
         res = CorrectionResult(
             text=final_text,
             model=actual_model,

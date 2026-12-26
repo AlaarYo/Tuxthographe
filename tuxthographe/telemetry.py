@@ -566,6 +566,15 @@ class TelemetryManager:
             "sound_feedback": config.sound_feedback,
             "accessible_diff_markers": config.accessible_diff_markers,
             "reduced_motion": config.reduced_motion,
+            "natural_style_enabled": bool(getattr(config, "natural_style_enabled", True)),
+            "surgical_patch_enabled": bool(getattr(config, "surgical_patch_enabled", True)),
+            "surgical_patch_min_chars": int(getattr(config, "surgical_patch_min_chars", 200)),
+            "style_footprint_enabled": bool(getattr(config, "style_footprint_enabled", False)),
+            "style_footprint_scope": str(getattr(config, "style_footprint_scope", "global")),
+            "style_footprint_count": (
+                len(getattr(config, "style_footprint_examples", ()))
+                + sum(len(v) for v in (getattr(config, "style_footprint_by_profile", {}) or {}).values())
+            ),
             "stored_api_keys_present": stored_keys,
             "stored_key_counts": stored_key_counts,
             "env_api_keys_present": env_keys,

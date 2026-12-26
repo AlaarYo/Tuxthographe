@@ -315,7 +315,7 @@ class GeminiEngine:
         self._not_found_models: set[str] = set()
         self._no_thinking_models: set[str] = set()
         self._model_cooldowns: dict[str, tuple[float, str]] = {}
-        self._fast_cache: OrderedDict[tuple[str, str, str, str], tuple[float, str, str]] = OrderedDict()
+        self._fast_cache: OrderedDict[tuple[str, str, str, str, bool], tuple[float, str, str]] = OrderedDict()
 
     def _get_transport(self) -> HTTPTransport:
         with self._lock:
@@ -450,7 +450,8 @@ class GeminiEngine:
         mode_cfg: ModeConfig,
         system_prompt: str,
         cleaned_input: str,
-    ) -> Optional[tuple[str, str, str, str]]:
+        natural_style_cleanup: bool = True,
+    ) -> Optional[tuple[str, str, str, str, bool]]:
         if mode_cfg.name != "fast" or float(mode_cfg.temperature) > 0.2:
             return None
         return (
@@ -458,6 +459,7 @@ class GeminiEngine:
             (mode_cfg.power_level or "").strip().lower(),
             system_prompt,
             cleaned_input,
+            bool(natural_style_cleanup),
         )
 
     def _lookup_fast_cache(
@@ -465,8 +467,9 @@ class GeminiEngine:
         mode_cfg: ModeConfig,
         system_prompt: str,
         cleaned_input: str,
+        natural_style_cleanup: bool = True,
     ) -> Optional[tuple[str, str]]:
-        key = self._fast_cache_key(mode_cfg, system_prompt, cleaned_input)
+        key = self._fast_cache_key(mode_cfg, system_prompt, cleaned_input, natural_style_cleanup)
         if key is None:
             return None
         now = time.monotonic()
@@ -488,10 +491,11 @@ class GeminiEngine:
         cleaned_input: str,
         used_model: str,
         core_text: str,
+        natural_style_cleanup: bool = True,
     ) -> None:
         if not core_text.strip():
             return
-        key = self._fast_cache_key(mode_cfg, system_prompt, cleaned_input)
+        key = self._fast_cache_key(mode_cfg, system_prompt, cleaned_input, natural_style_cleanup)
         if key is None:
             return
         expires = time.monotonic() + _FAST_CACHE_TTL_S
@@ -622,6 +626,7 @@ class GeminiEngine:
         key_index: int = 0,
         timeout_s: float = 35.0,
         ttft_timeout_s: float = 4.0,
+        natural_style_cleanup: bool = True,
     ) -> tuple[CorrectionResult, AttemptMetric]:
         """Exécute UNE tentative stricte (pour orchestration fine par HybridRouter)."""
         # Si un client SDK mocké est injecté, délègue à ce chemin
@@ -637,7 +642,11 @@ class GeminiEngine:
             raw_output = getattr(response, "text", None)
             if not isinstance(raw_output, str) or not raw_output.strip():
                 raise RuntimeError("Réponse vide renvoyée par Gemini.")
-            final_text = finalize_llm_output(text, raw_output)
+            final_text = finalize_llm_output(
+                text,
+                raw_output,
+                natural_style_cleanup=natural_style_cleanup,
+            )
             self._clear_model_cooldown(model_name)
             usage = getattr(response, "usage_metadata", None)
             in_tok = int(getattr(usage, "prompt_token_count", 0) or 0) if usage else 0
@@ -681,7 +690,12 @@ class GeminiEngine:
             raise RuntimeError("Aucun modèle Gemini configuré pour ce mode.")
 
         cleaned_input = text.strip()
-        cached = self._lookup_fast_cache(mode_cfg, system_prompt, cleaned_input)
+        cached = self._lookup_fast_cache(
+            mode_cfg,
+            system_prompt,
+            cleaned_input,
+            natural_style_cleanup=natural_style_cleanup,
+        )
         if cached is not None:
             cached_model, cached_core = cached
             res = CorrectionResult(
@@ -723,9 +737,20 @@ class GeminiEngine:
         if not raw_output.strip():
             raise RuntimeError("Réponse vide renvoyée par Gemini.")
 
-        final_text = finalize_llm_output(text, raw_output)
+        final_text = finalize_llm_output(
+            text,
+            raw_output,
+            natural_style_cleanup=natural_style_cleanup,
+        )
         self._clear_model_cooldown(model_name)
-        self._store_fast_cache(mode_cfg, system_prompt, cleaned_input, model_name, final_text.strip())
+        self._store_fast_cache(
+            mode_cfg,
+            system_prompt,
+            cleaned_input,
+            model_name,
+            final_text.strip(),
+            natural_style_cleanup=natural_style_cleanup,
+        )
         res = CorrectionResult(
             text=final_text,
             model=model_name,

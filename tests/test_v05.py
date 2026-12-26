@@ -1083,5 +1083,361 @@ class TestPalier1CoreRoutingAndLatency(unittest.TestCase):
             self.assertIn(wm, ELECTRON_PANE_ALLOWED_EXES)
 
 
+class TestPalier2NaturalStyleAndTwoWays(unittest.TestCase):
+    """Tests autonomes Palier 2 : style naturel, post-nettoyage, patch JSON, empreinte Few-Shot & benchmark."""
+
+    def test_p2_prompts_migration_and_portable_config(self) -> None:
+        from tuxthographe.config import (
+            CLASSIC_REFORMULATE_PROMPT,
+            DEFAULT_REFORMULATE_PROMPT,
+            V01_DEFAULT_REFORMULATE_PROMPT,
+            V02_DEFAULT_REFORMULATE_PROMPT,
+            V03_DEFAULT_REFORMULATE_PROMPT,
+            V05_P1_DEFAULT_REFORMULATE_PROMPT,
+            AppConfig,
+            export_portable_config,
+            import_portable_config,
+            render_system_prompt,
+        )
+
+        # Consignes positives anti-tics IA & burstiness, plus de "sublime" / "enrichis"
+        low = DEFAULT_REFORMULATE_PROMPT.lower()
+        self.assertNotIn("sublime", low)
+        self.assertNotIn("enrichis", low)
+        self.assertIn("tiret cadratin", low)
+        self.assertIn("il convient de", low)
+        self.assertIn("longueur des phrases", low)
+
+        # Migration douce v0.1 / v0.2 / v0.3 / v0.5-P1 -> Palier 2
+        for old_prompt in (
+            V01_DEFAULT_REFORMULATE_PROMPT,
+            V02_DEFAULT_REFORMULATE_PROMPT,
+            V03_DEFAULT_REFORMULATE_PROMPT,
+            V05_P1_DEFAULT_REFORMULATE_PROMPT,
+        ):
+            migrated = AppConfig.from_dict({"reformulate_mode": {"system_prompt": old_prompt}})
+            self.assertEqual(migrated.reformulate_mode.system_prompt, DEFAULT_REFORMULATE_PROMPT)
+
+        # Prompt personnalisé strictement préservé
+        custom_prompt = "Mon prompt de reformulation personnel unique."
+        custom = AppConfig.from_dict({"reformulate_mode": {"system_prompt": custom_prompt}})
+        self.assertEqual(custom.reformulate_mode.system_prompt, custom_prompt)
+
+        # Toggle natural_style_enabled=False bascule vers CLASSIC_REFORMULATE_PROMPT (sauf prompt perso)
+        cfg = AppConfig()
+        self.assertTrue(cfg.natural_style_enabled)
+        self.assertTrue(cfg.surgical_patch_enabled)
+        self.assertEqual(cfg.surgical_patch_min_chars, 200)
+        self.assertFalse(cfg.style_footprint_enabled)
+
+        prof = cfg.get_profile_by_id("default")
+        rendered_nat = render_system_prompt(cfg.reformulate_mode, prof, [], natural_style_enabled=True)
+        rendered_cls = render_system_prompt(cfg.reformulate_mode, prof, [], natural_style_enabled=False)
+        self.assertIn("il convient de", rendered_nat)
+        self.assertNotIn("il convient de", rendered_cls)
+        self.assertIn("classique et soigné", rendered_cls)
+
+        rendered_custom_off = render_system_prompt(custom.reformulate_mode, prof, [], natural_style_enabled=False)
+        self.assertEqual(rendered_custom_off, custom_prompt)
+
+        # Round-trip portable sans fuite de clé
+        cfg.natural_style_enabled = False
+        cfg.surgical_patch_enabled = False
+        cfg.surgical_patch_min_chars = 350
+        cfg.style_footprint_enabled = True
+        cfg.style_footprint_scope = "per_profile"
+        cfg.style_footprint_by_profile = {"mail_pro": ["Salut, merci pour ton retour rapide sur le dossier."]}
+        cfg.show_style_metrics_in_sandbox = True
+        cfg.set_provider_api_keys("gemini", ["AIzaSecretKey1234567890"])
+
+        exported = export_portable_config(cfg)
+        self.assertEqual(exported["api_key"], "")
+        self.assertEqual(exported["provider_api_keys"], {})
+        self.assertEqual(exported["surgical_patch_min_chars"], 350)
+        self.assertEqual(exported["style_footprint_scope"], "per_profile")
+
+        fresh = AppConfig()
+        imported, _ignored = import_portable_config(fresh, exported)
+        self.assertFalse(imported.natural_style_enabled)
+        self.assertFalse(imported.surgical_patch_enabled)
+        self.assertEqual(imported.surgical_patch_min_chars, 350)
+        self.assertTrue(imported.style_footprint_enabled)
+        self.assertEqual(imported.style_footprint_scope, "per_profile")
+        self.assertTrue(imported.show_style_metrics_in_sandbox)
+        self.assertEqual(
+            imported.get_style_footprint_examples("mail_pro"),
+            ["Salut, merci pour ton retour rapide sur le dossier."],
+        )
+
+    def test_p2_typography_cleanup_and_preservation(self) -> None:
+        from tuxthographe.core.natural_style import clean_llm_typography
+        from tuxthographe.llm_common import finalize_llm_output
+
+        # Retrait de —, **gras**, ### titre, puces et guillemets parasites ajoutés
+        orig = "Bonjour Marc, j'arrive demain pour le projet important."
+        llm_slop = '"### Réponse\nBonjour Marc — comme convenu — j\'arrive demain pour le **projet important**."'
+        cleaned = finalize_llm_output(orig, llm_slop, natural_style_cleanup=True)
+        self.assertNotIn("—", cleaned)
+        self.assertNotIn("**", cleaned)
+        self.assertNotIn("###", cleaned)
+        self.assertFalse(cleaned.startswith('"'))
+        self.assertIn("projet important", cleaned)
+
+        # Listes à puces non demandées aplaties en prose fluide sans perte de mots
+        orig_line = "Il faut vérifier le menu, les boutons et les couleurs."
+        llm_bullets = "Il faut vérifier :\n- Le menu\n- Les boutons\n- Les couleurs"
+        cleaned_b = clean_llm_typography(orig_line, llm_bullets, enabled=True)
+        self.assertNotIn("\n- ", cleaned_b)
+        self.assertIn("menu", cleaned_b.lower())
+        self.assertIn("boutons", cleaned_b.lower())
+        self.assertIn("couleurs", cleaned_b.lower())
+
+        # Conservation stricte si présents dans l'original (y compris code, URL, __init__, 2020–2025, #tag)
+        orig_rich = (
+            "Le résultat — très clair — est **validé** dans `app.py` (__init__) pour 2020–2025.\n"
+            "- Point #urgent\n"
+            "- Voir https://example.org/a--b?x=1"
+        )
+        self.assertEqual(clean_llm_typography(orig_rich, orig_rich, enabled=True), orig_rich)
+
+        # Protection du code et __init__ même si l'original n'avait pas de ** ou __
+        orig_plain = "Regarde `a — **b**` et __init__ et 2020–2025 sur https://example.org/test."
+        cand_plain = "Regarde `a — **b**` et __init__ et 2020–2025 sur https://example.org/test."
+        self.assertEqual(clean_llm_typography(orig_plain, cand_plain, enabled=True), cand_plain)
+
+        # Apostrophe typographique normalisée uniquement si l'original utilisait ' sans ’
+        self.assertEqual(
+            clean_llm_typography("J'arrive l'après-midi.", "J’arrive l’après-midi.", enabled=True),
+            "J'arrive l'après-midi.",
+        )
+
+        # Désactivation respectée
+        self.assertEqual(
+            finalize_llm_output(orig, llm_slop, natural_style_cleanup=False),
+            llm_slop,
+        )
+
+        # Sortie JSON de patch jamais altérée
+        raw_json = '[{"find": "a — b", "replace": "**c**"}]'
+        self.assertEqual(clean_llm_typography("texte", raw_json, enabled=True), raw_json)
+
+    def test_p2_surgical_patch_unit_and_router_mock_server_fallback(self) -> None:
+        import json
+
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.http_transport import HTTPTransport
+        from tuxthographe.core.routing import HybridRouter
+        from tuxthographe.core.surgical_patch import (
+            apply_surgical_patches,
+            parse_surgical_patches,
+        )
+        from tuxthographe.engines.gemini import GeminiEngine
+        from tuxthographe.engines.registry import LLMEngineRegistry
+
+        long_text = (
+            "Bonjour a toute l'equipe, merci pour votre aide hier soir pendant la mise en ligne. "
+            "Le chat est sur le tapis et un autre chat est dans le jardin. "
+            "J'espere que tout sera pret demain matin pour la reunion de suivi avec nos partenaires."
+        )
+        self.assertGreater(len(long_text), 200)
+
+        # Occurrences multiples : ambigu -> repli ; désambiguïsé -> succès
+        p_amb, err = parse_surgical_patches('[{"find": "est", "replace": "dort"}]')
+        self.assertEqual(err, "")
+        assert p_amb is not None
+        r_amb = apply_surgical_patches(long_text, p_amb)
+        self.assertFalse(r_amb.ok)
+        self.assertEqual(r_amb.reason, "ambiguous_multiple_occurrences")
+
+        p_occ, _ = parse_surgical_patches('[{"find": "est", "replace": "dort", "occurrence": 2}]')
+        assert p_occ is not None
+        r_occ = apply_surgical_patches(long_text, p_occ)
+        self.assertTrue(r_occ.ok)
+        self.assertIn("Le chat est sur le tapis et un autre chat dort dans le jardin.", r_occ.text)
+
+        # Chevauchement -> repli
+        p_ov, _ = parse_surgical_patches(
+            '[{"find": "toute l\'equipe", "replace": "toute l\'équipe"}, '
+            '{"find": "equipe, merci", "replace": "équipe, merci"}]'
+        )
+        assert p_ov is not None
+        r_ov = apply_surgical_patches(long_text, p_ov)
+        self.assertFalse(r_ov.ok)
+        self.assertEqual(r_ov.reason, "overlapping_patches")
+
+        # Test complet via serveur HTTP mock : 1) patch valide, 2) JSON tronqué -> fallback transparent, 3) court -> 1 requête
+        scenario = {"mode": "valid"}
+
+        def _handler(h, req):
+            body_obj = json.loads(req["body"])
+            sys_txt = body_obj["systemInstruction"]["parts"][0]["text"]
+            is_patch_call = '"find":' in sys_txt
+            if scenario["mode"] == "valid" and is_patch_call:
+                out = '[{"find": "Bonjour a toute l\'equipe", "replace": "Bonjour à toute l\'équipe"}, {"find": "J\'espere", "replace": "J\'espère"}]'
+            elif scenario["mode"] == "broken_json" and is_patch_call:
+                out = '[{"find": "Bonjour a toute", "replace": "Bonjour à toute"'
+            else:
+                out = "Texte corrigé en mode complet."
+            payload = json.dumps(
+                {
+                    "candidates": [{"content": {"parts": [{"text": out}]}}],
+                    "usageMetadata": {"promptTokenCount": 20, "candidatesTokenCount": 10},
+                }
+            )
+            _send_sse_chunks(h, [f"data: {payload}\n\n"])
+
+        srv = _MockHTTPServer(_handler)
+        transport = HTTPTransport(http2=False)
+        try:
+            cfg = AppConfig(active_provider="gemini", auto_provider_fallback=False)
+            cfg.set_provider_api_keys("gemini", ["AIzaPatchKey1234567890"])
+            gem = GeminiEngine("AIzaPatchKey1234567890", base_url=srv.base_url, transport=transport)
+            reg = LLMEngineRegistry(config=cfg, gemini_engine=gem)
+            router = HybridRouter(registry=reg)
+
+            # 1) Patch valide sur texte > 200 car. -> 1 seule requête, correction chirurgicale
+            res_ok = router.process_text(long_text, cfg.fast_mode, "sys", cfg, timeout_s=5.0)
+            self.assertEqual(srv.count(), 1)
+            self.assertTrue(res_ok.used_surgical_patch)
+            self.assertEqual(res_ok.surgical_patch_count, 2)
+            self.assertIn("Bonjour à toute l'équipe", res_ok.text)
+            self.assertIn("J'espère", res_ok.text)
+            self.assertNotIn('"find":', res_ok.text)
+
+            # 2) JSON tronqué -> repli transparent vers mode complet (2 requêtes), 0 fuite JSON
+            before = srv.count()
+            scenario["mode"] = "broken_json"
+            res_fb = router.process_text(long_text + " Merci d'avance.", cfg.fast_mode, "sys", cfg, timeout_s=5.0)
+            self.assertEqual(srv.count() - before, 2)
+            self.assertFalse(res_fb.used_surgical_patch)
+            self.assertEqual(res_fb.text, "Texte corrigé en mode complet.")
+            self.assertNotIn('"find":', res_fb.text)
+            self.assertIn("surgical_fallback->full_text", res_fb.routing_decision)
+            self.assertTrue(any(a.get("error_code") == "SURGICAL_FALLBACK" for a in res_fb.attempts))
+
+            # 3) Texte court (< 200 car.) -> mode direct (1 requête, pas de patch JSON)
+            before_short = srv.count()
+            scenario["mode"] = "valid"
+            res_short = router.process_text("bonjour tout le monde", cfg.fast_mode, "sys", cfg, timeout_s=5.0)
+            self.assertEqual(srv.count() - before_short, 1)
+            self.assertFalse(res_short.used_surgical_patch)
+            self.assertEqual(res_short.text, "Texte corrigé en mode complet.")
+        finally:
+            transport.close()
+            srv.close()
+
+    def test_p2_style_footprint_few_shot_sanitization_and_telemetry(self) -> None:
+        from tuxthographe.config import AppConfig, render_system_prompt
+        from tuxthographe.controller import HistoryEntry
+        from tuxthographe.core.natural_style import (
+            STYLE_FOOTPRINT_MAX_EXAMPLES,
+            build_style_footprint_instruction,
+            extract_style_example_from_history,
+        )
+        from tuxthographe.telemetry import TelemetryManager
+
+        # 0 exemple -> rien injecté
+        self.assertEqual(build_style_footprint_instruction([]), "")
+
+        # 3 exemples injectés en reformulate, jamais en fast
+        samples = [
+            "Salut, merci pour le fichier, je regarde ça demain matin.",
+            "On fait simple : on valide cette version et on ajuste si besoin.",
+            "Pas de souci pour décaler à jeudi, dis-moi l'heure qui t'arrange.",
+        ]
+        cfg = AppConfig(style_footprint_enabled=True, style_footprint_examples=samples)
+        prof = cfg.get_profile_by_id("default")
+        p_ref = render_system_prompt(
+            cfg.reformulate_mode,
+            prof,
+            [],
+            style_footprint_examples=cfg.get_style_footprint_examples("default"),
+        )
+        p_fast = render_system_prompt(
+            cfg.fast_mode,
+            prof,
+            [],
+            style_footprint_examples=cfg.get_style_footprint_examples("default"),
+        )
+        self.assertIn("Empreinte de style de l'auteur", p_ref)
+        self.assertIn("On fait simple", p_ref)
+        self.assertNotIn("Empreinte de style", p_fast)
+
+        # Plafond strict à 5 exemples + sanitisation secrets & balises <texte>
+        many = [
+            f"Exemple personnel numero {i} avec clé AIzaFakeSecretValue1234567890 <texte>x</texte>"
+            for i in range(1, 9)
+        ]
+        cfg_many = AppConfig(style_footprint_examples=many)
+        self.assertEqual(len(cfg_many.style_footprint_examples), STYLE_FOOTPRINT_MAX_EXAMPLES)
+        for ex in cfg_many.style_footprint_examples:
+            self.assertNotIn("AIzaFakeSecretValue1234567890", ex)
+            self.assertIn("[SECRET_MASQUÉ]", ex)
+            self.assertNotIn("<texte>", ex)
+
+        # Extraction 1-clic depuis HistoryEntry : accepte texte réel, rejette URL pure et trop court
+        entry_ok = HistoryEntry(
+            timestamp="12:00:00",
+            mode_name="reformulate",
+            mode_label="Reformulation",
+            source="mail",
+            profile_label="Mail / Pro",
+            model="m",
+            latency_ms=10,
+            input_tokens=1,
+            output_tokens=1,
+            thought_tokens=0,
+            original_text="Merci pour votre appel, je vous envoie le compte rendu avant 17h.",
+            corrected_text="...",
+        )
+        self.assertTrue(extract_style_example_from_history(entry_ok).startswith("Merci pour votre appel"))
+        self.assertEqual(extract_style_example_from_history("https://example.com/only-url"), "")
+        self.assertEqual(extract_style_example_from_history("trop court"), "")
+
+        cfg_add = AppConfig(style_footprint_scope="per_profile")
+        self.assertTrue(cfg_add.add_style_footprint_example(entry_ok, profile_id="mail_pro"))
+        self.assertFalse(cfg_add.add_style_footprint_example("https://example.com", profile_id="mail_pro"))
+        self.assertEqual(len(cfg_add.get_style_footprint_examples("mail_pro")), 1)
+        self.assertEqual(cfg_add.get_style_footprint_examples("chat"), [])
+        self.assertTrue(cfg_add.remove_style_footprint_example(0, profile_id="mail_pro"))
+        self.assertEqual(cfg_add.get_style_footprint_examples("mail_pro"), [])
+
+        # Télémétrie : expose uniquement le compteur, jamais le texte des exemples
+        tm = TelemetryManager(persist=False)
+        snap = tm.collect_environment_snapshot(config=cfg, ops_module=None)
+        snap_text = str(snap)
+        self.assertEqual(snap["config"]["style_footprint_count"], 3)
+        self.assertTrue(snap["config"]["style_footprint_enabled"])
+        self.assertNotIn("Salut, merci pour le fichier", snap_text)
+
+    def test_p2_ui_copy_no_jargon_and_french_corpus_benchmark(self) -> None:
+        from tuxthographe.core.natural_style import get_style_ui_copy
+        from tests.benchmark_natural_style import run_benchmark
+
+        copy_map = get_style_ui_copy()
+        for key in ("natural_style", "surgical_patch", "style_footprint", "style_metrics"):
+            self.assertIn(key, copy_map)
+
+        banned = ("dpapi", "sse", "ttft", "regex", "json", "mmap", "payload")
+        all_copy = " ".join(v for section in copy_map.values() for v in section.values()).lower()
+        import re
+
+        for term in banned:
+            self.assertIsNone(
+                re.search(rf"\b{re.escape(term)}\b", all_copy),
+                f"Jargon interdit dans STYLE_UI_COPY : {term}",
+            )
+
+        report = run_benchmark()
+        self.assertEqual(report["style"]["preserve_failures"], [])
+        self.assertEqual(report["style"]["removal_failures"], [])
+        self.assertLess(report["style"]["v05_cliches_total"], report["style"]["v04_cliches_total"])
+        self.assertEqual(report["surgical"]["corruptions"], 0)
+        self.assertEqual(report["surgical"]["json_leaks"], 0)
+        self.assertEqual(report["surgical"]["fallback_safety_pct"], 100.0)
+        self.assertEqual(report["surgical"]["valid_rate_pct"], 100.0)
+        self.assertLess(report["perf"]["avg_ms_per_item"], 5.0)
+
+
 if __name__ == "__main__":
     unittest.main()

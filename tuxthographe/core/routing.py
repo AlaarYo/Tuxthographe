@@ -17,6 +17,12 @@ from tuxthographe.core.privacy import (
     evaluate_privacy_blacklist,
     is_local_openai_url,
 )
+from tuxthographe.core.surgical_patch import (
+    SURGICAL_PATCH_MIN_CHARS_DEFAULT,
+    apply_surgical_patches,
+    build_surgical_patch_prompt,
+    parse_surgical_patches,
+)
 from tuxthographe.llm_common import CorrectionResult, normalize_provider_id, preserve_surrounding_whitespace
 
 ROUTING_POLICIES: tuple[str, ...] = ("auto", "private_strict", "local_first", "cloud_first")
@@ -240,6 +246,25 @@ def _is_model_switch_error(exc: Exception, status_code: int) -> bool:
             "ttft",
         )
     )
+
+
+def should_use_surgical_patch(
+    text: str,
+    mode_cfg,
+    config,
+    *,
+    direct_mock: bool = False,
+) -> bool:
+    """Indique si la Voie A (patch JSON minimal) doit être tentée pour cette requête."""
+    if direct_mock:
+        return False
+    if getattr(mode_cfg, "name", "") != "fast":
+        return False
+    if not bool(getattr(config, "surgical_patch_enabled", True)):
+        return False
+    min_chars = int(getattr(config, "surgical_patch_min_chars", SURGICAL_PATCH_MIN_CHARS_DEFAULT) or SURGICAL_PATCH_MIN_CHARS_DEFAULT)
+    text_len = len((text or "").strip())
+    return min_chars <= text_len <= FAST_CHUNK_THRESHOLD_CHARS
 
 
 class HybridRouter:
@@ -476,6 +501,7 @@ class HybridRouter:
         ttft_timeout_s: float,
         attempts: list[AttemptMetric],
         direct_mock: bool = False,
+        natural_style_cleanup: bool = True,
     ) -> tuple[Optional[CorrectionResult], Optional[Exception]]:
         # Compatibilité stricte avec un moteur mocké (ex. MagicMock(spec=GeminiEngine) en tests)
         if direct_mock or not hasattr(engine, "process_single_attempt"):
@@ -560,15 +586,27 @@ class HybridRouter:
                     eff_mode_cfg = mode_cfg
 
                 try:
-                    res, metric = engine.process_single_attempt(
-                        text,
-                        eff_mode_cfg,
-                        system_prompt,
-                        api_key=api_key,
-                        key_index=key_idx,
-                        timeout_s=timeout_s,
-                        ttft_timeout_s=ttft_timeout_s,
-                    )
+                    try:
+                        res, metric = engine.process_single_attempt(
+                            text,
+                            eff_mode_cfg,
+                            system_prompt,
+                            api_key=api_key,
+                            key_index=key_idx,
+                            timeout_s=timeout_s,
+                            ttft_timeout_s=ttft_timeout_s,
+                            natural_style_cleanup=natural_style_cleanup,
+                        )
+                    except TypeError:
+                        res, metric = engine.process_single_attempt(
+                            text,
+                            eff_mode_cfg,
+                            system_prompt,
+                            api_key=api_key,
+                            key_index=key_idx,
+                            timeout_s=timeout_s,
+                            ttft_timeout_s=ttft_timeout_s,
+                        )
                     attempts.append(metric)
                     if api_key:
                         self.key_pool.mark_success(provider_id, api_key)
@@ -671,7 +709,7 @@ class HybridRouter:
 
         return (None, last_exc)
 
-    def process_text(
+    def _execute_pipeline(
         self,
         text: str,
         mode_cfg,
@@ -687,6 +725,8 @@ class HybridRouter:
         provider_override: Optional[str] = None,
         direct_mock: bool = False,
         isolate_engines: bool = False,
+        natural_style_cleanup: bool = True,
+        attempts: Optional[list[AttemptMetric]] = None,
     ) -> CorrectionResult:
         """Exécute la requête en appliquant l'ordre de priorité inviolable v0.5."""
         eff_timeout = float(timeout_s if timeout_s is not None else config.get_timeout_s(mode_cfg.name))
@@ -695,7 +735,8 @@ class HybridRouter:
         if policy not in ROUTING_POLICIES:
             policy = "auto"
 
-        attempts: list[AttemptMetric] = []
+        if attempts is None:
+            attempts = []
 
         # 1. Liste noire Confidentialité (priorité absolue)
         priv = self.check_privacy(
@@ -783,6 +824,7 @@ class HybridRouter:
                 ttft_timeout_s=ttft_timeout,
                 attempts=attempts,
                 direct_mock=True,
+                natural_style_cleanup=natural_style_cleanup,
             )
             if res is not None:
                 res.attempts = [a.to_dict() for a in attempts]
@@ -836,6 +878,7 @@ class HybridRouter:
                 ttft_timeout_s=ttft_timeout,
                 attempts=attempts,
                 direct_mock=use_direct_mock,
+                natural_style_cleanup=natural_style_cleanup,
             )
             if res is not None:
                 if p_idx > 0:
@@ -874,3 +917,95 @@ class HybridRouter:
                 attempts=[a.to_dict() for a in attempts],
             ) from last_exc
         raise TuxCatalogError("TUX-UNKNOWN", attempts=[a.to_dict() for a in attempts])
+
+    def process_text(
+        self,
+        text: str,
+        mode_cfg,
+        system_prompt: str,
+        config,
+        *,
+        exe_name: str = "",
+        window_title: str = "",
+        url: str = "",
+        wm_class: str = "",
+        timeout_s: Optional[float] = None,
+        engine_override: Any = None,
+        provider_override: Optional[str] = None,
+        direct_mock: bool = False,
+        isolate_engines: bool = False,
+    ) -> CorrectionResult:
+        """Exécute la requête (avec Voie A Patch JSON chirurgical + repli transparent si applicable)."""
+        natural_cleanup = bool(getattr(config, "natural_style_enabled", True))
+        common_kwargs = {
+            "exe_name": exe_name,
+            "window_title": window_title,
+            "url": url,
+            "wm_class": wm_class,
+            "timeout_s": timeout_s,
+            "engine_override": engine_override,
+            "provider_override": provider_override,
+            "direct_mock": direct_mock,
+            "isolate_engines": isolate_engines,
+        }
+
+        if should_use_surgical_patch(text, mode_cfg, config, direct_mock=direct_mock):
+            attempts: list[AttemptMetric] = []
+            patch_prompt = build_surgical_patch_prompt(system_prompt)
+            patch_res = self._execute_pipeline(
+                text,
+                mode_cfg,
+                patch_prompt,
+                config,
+                natural_style_cleanup=False,
+                attempts=attempts,
+                **common_kwargs,
+            )
+            raw_candidate = patch_res.raw_output or patch_res.text
+            patches, parse_err = parse_surgical_patches(raw_candidate)
+            if patches is not None:
+                apply_res = apply_surgical_patches(text, patches)
+                if apply_res.ok:
+                    patch_res.text = apply_res.text
+                    patch_res.used_surgical_patch = True
+                    patch_res.surgical_patch_count = apply_res.applied_count
+                    patch_res.routing_decision = f"{patch_res.routing_decision} [surgical_patch:{apply_res.applied_count}]"
+                    patch_res.attempts = [a.to_dict() for a in attempts]
+                    return patch_res
+                fallback_reason = apply_res.reason
+            else:
+                fallback_reason = parse_err
+
+            # Repli 100 % transparent vers la sortie texte complète (zéro fuite JSON)
+            attempts.append(
+                AttemptMetric(
+                    provider=patch_res.provider,
+                    model=patch_res.model,
+                    key_index=int(getattr(patch_res, "key_index", 0) or 0),
+                    http_status=200,
+                    outcome="skipped",
+                    error_code="SURGICAL_FALLBACK",
+                    error_detail=fallback_reason,
+                )
+            )
+            full_res = self._execute_pipeline(
+                text,
+                mode_cfg,
+                system_prompt,
+                config,
+                natural_style_cleanup=natural_cleanup,
+                attempts=attempts,
+                **common_kwargs,
+            )
+            full_res.attempts = [a.to_dict() for a in attempts]
+            full_res.routing_decision = f"{full_res.routing_decision} [surgical_fallback->full_text]"
+            return full_res
+
+        return self._execute_pipeline(
+            text,
+            mode_cfg,
+            system_prompt,
+            config,
+            natural_style_cleanup=natural_cleanup,
+            **common_kwargs,
+        )
