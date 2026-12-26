@@ -686,13 +686,13 @@ class AppConfig:
             self.set_provider_api_keys(pid, current)
 
     def set_provider_api_key(self, provider: str, key: str) -> None:
-        """Enregistre la clé API principale d'un fournisseur (préserve les clés secondaires existantes)."""
+        """Remplace la clé API principale d'un fournisseur (préserve les clés secondaires existing[1:])."""
         pid = normalize_provider_id(provider)
         clean = (key or "").strip()
         if clean:
             existing = self.get_stored_api_keys(pid)
-            rest = [k for k in existing if k != clean]
-            self.set_provider_api_keys(pid, [clean] + rest)
+            secondary = [k for k in existing[1:] if k != clean] if existing else []
+            self.set_provider_api_keys(pid, [clean] + secondary)
         else:
             self.set_provider_api_keys(pid, [])
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Iterable, Optional
 from urllib.parse import urlparse
@@ -28,6 +29,7 @@ SUGGESTED_PRIVACY_BLACKLIST_KEYWORDS: list[str] = [
     "banque",
     "credit agricole",
     "bnp",
+    "bnpparibas",
     "societe generale",
     "boursorama",
     "boursobank",
@@ -95,8 +97,9 @@ def evaluate_privacy_blacklist(
         token = _norm_app_token(str(raw_app))
         if not token:
             continue
-        if (exe_norm and (exe_norm == token or token in exe_norm)) or (
-            wm_norm and (wm_norm == token or token in wm_norm)
+        app_pat = re.compile(rf"(?<!\w){re.escape(token)}(?!\w)")
+        if (exe_norm and (exe_norm == token or app_pat.search(exe_norm))) or (
+            wm_norm and (wm_norm == token or app_pat.search(wm_norm))
         ):
             return PrivacyCheckResult(
                 blocked=True,
@@ -110,7 +113,8 @@ def evaluate_privacy_blacklist(
         kw = str(raw_kw or "").strip().lower()
         if not kw:
             continue
-        if kw in haystack:
+        kw_pat = re.compile(rf"(?<!\w){re.escape(kw)}(?!\w)")
+        if kw_pat.search(haystack):
             return PrivacyCheckResult(
                 blocked=True,
                 reason=f"Contexte sensible détecté ({kw})",

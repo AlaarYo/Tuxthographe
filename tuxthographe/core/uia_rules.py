@@ -19,11 +19,19 @@ ELECTRON_PANE_ALLOWED_EXES: frozenset[str] = frozenset(
         "telegram.exe",
         # Linux / WM_CLASS
         "discord",
+        "discordptb",
+        "discordcanary",
         "vesktop",
         "antigravity",
         "claude",
         "slack",
+        "teams",
+        "teams-for-linux",
         "element",
+        "whatsapp",
+        "whatsapp-for-linux",
+        "telegram",
+        "telegram-desktop",
     }
 )
 

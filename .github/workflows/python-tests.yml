@@ -6,6 +6,7 @@ on:
       - main
       - v0.5
       - "v0.5/*"
+      - "v05/*"
     paths:
       - "main.py"
       - "tuxthographe/**"
@@ -21,6 +22,7 @@ on:
       - main
       - v0.5
       - "v0.5/*"
+      - "v05/*"
 
 jobs:
   test:

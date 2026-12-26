@@ -11,7 +11,7 @@ from tuxthographe.core.error_catalog import (
     classify_exception,
 )
 from tuxthographe.core.http_transport import HTTPTransportError, TTFTTimeoutError, TransportNetworkError
-from tuxthographe.core.key_pool import KeyPoolManager
+from tuxthographe.core.key_pool import KeyPoolManager, classify_quota_kind
 from tuxthographe.core.privacy import (
     PrivacyCheckResult,
     evaluate_privacy_blacklist,
@@ -168,7 +168,7 @@ def _build_mode_for_provider(mode_cfg, provider_id: str, config):
 def _is_retryable_cross_provider(exc: Exception, status_code: int) -> bool:
     if status_code in (401, 402, 403, 404, 429, 500, 502, 503, 504, 529):
         return True
-    if isinstance(exc, (TTFTTimeoutError, TimeoutError, HTTPTransportError)):
+    if isinstance(exc, (TTFTTimeoutError, TimeoutError, HTTPTransportError, TransportNetworkError)):
         return True
     low = str(exc or "").lower()
     return any(
@@ -552,7 +552,7 @@ class HybridRouter:
         first_fail_reason = ""
 
         for key_idx, api_key in available_keys:
-            key_failed_permanently = False
+            should_try_next_key = False
             for m_pos, model_name in enumerate(attempt_models):
                 if callable(cap_power_fn):
                     eff_mode_cfg = cap_power_fn(mode_cfg, model_name, is_fallback=(m_pos > 0 or bool(direct_note)))
@@ -607,21 +607,32 @@ class HybridRouter:
                     if not first_fail_reason:
                         first_fail_reason = desc.title.lower()
 
+                    if isinstance(exc, TransportNetworkError):
+                        return (None, exc)
+
                     if api_key and _is_auth_or_quota_error(exc, status_code):
-                        kind, _ttl = self.key_pool.mark_quota_error(
-                            provider_id,
-                            api_key,
+                        kind, _ttl = classify_quota_kind(
                             status_code,
                             str(exc),
                             retry_after_s=retry_after,
                         )
+                        has_next_key = key_idx != available_keys[-1][0]
+                        has_next_model = (m_pos + 1) < len(attempt_models)
+                        if kind == "rpm" and not has_next_key and has_next_model:
+                            if hasattr(engine, "record_model_error"):
+                                engine.record_model_error(model_name, exc, status_code)
+                            continue
                         if kind in ("auth", "rpm", "daily"):
-                            key_failed_permanently = True
-                            # Si on n'a plus d'autre clé disponible sur ce fournisseur,
-                            # un 429 RPM peut encore passer sur un autre modèle du même fournisseur.
-                            has_next_key = key_idx != available_keys[-1][0]
-                            if has_next_key or kind in ("auth", "daily"):
-                                break
+                            self.key_pool.mark_quota_error(
+                                provider_id,
+                                api_key,
+                                status_code,
+                                str(exc),
+                                retry_after_s=retry_after,
+                            )
+                            if has_next_key:
+                                should_try_next_key = True
+                            break
 
                     if _is_model_switch_error(exc, status_code):
                         if hasattr(engine, "record_model_error"):
@@ -655,7 +666,7 @@ class HybridRouter:
                     # Erreur non récupérable (ex. 400 générique)
                     return (None, exc)
 
-            if key_failed_permanently and key_idx == available_keys[-1][0]:
+            if not should_try_next_key:
                 break
 
         return (None, last_exc)
@@ -675,6 +686,7 @@ class HybridRouter:
         engine_override: Any = None,
         provider_override: Optional[str] = None,
         direct_mock: bool = False,
+        isolate_engines: bool = False,
     ) -> CorrectionResult:
         """Exécute la requête en appliquant l'ordre de priorité inviolable v0.5."""
         eff_timeout = float(timeout_s if timeout_s is not None else config.get_timeout_s(mode_cfg.name))
@@ -793,9 +805,20 @@ class HybridRouter:
         last_exc: Optional[Exception] = None
         for p_idx, pid in enumerate(candidates):
             is_primary = pid == primary_provider
-            eff_engine = engine_override if (is_primary and engine_override is not None) else self.registry.get_engine(pid, config=config)
-            eff_mode_cfg = mode_cfg if is_primary else _build_mode_for_provider(mode_cfg, pid, config)
             keys = self._get_keys_for_provider(pid, config)
+            if is_primary and engine_override is not None:
+                eff_engine = engine_override
+            elif isolate_engines:
+                from tuxthographe.engines.registry import create_ephemeral_engine
+
+                eff_engine = create_ephemeral_engine(
+                    pid,
+                    api_key=keys[0] if keys else "",
+                    base_url=getattr(config, "openai_base_url", ""),
+                )
+            else:
+                eff_engine = self.registry.get_engine(pid, config=config)
+            eff_mode_cfg = mode_cfg if is_primary else _build_mode_for_provider(mode_cfg, pid, config)
             use_direct_mock = (
                 is_primary
                 and engine_override is not None
@@ -840,5 +863,14 @@ class HybridRouter:
             last_exc.attempts = [a.to_dict() for a in attempts]
             raise last_exc
         if last_exc is not None:
-            raise last_exc
+            if direct_mock:
+                raise last_exc
+            desc = classify_exception(last_exc, provider=primary_provider)
+            raise TuxCatalogError(
+                desc.code,
+                str(last_exc)[:300],
+                provider=primary_provider,
+                status_code=int(getattr(last_exc, "status_code", 0) or 0),
+                attempts=[a.to_dict() for a in attempts],
+            ) from last_exc
         raise TuxCatalogError("TUX-UNKNOWN", attempts=[a.to_dict() for a in attempts])

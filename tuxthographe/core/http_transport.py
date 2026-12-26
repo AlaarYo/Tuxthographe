@@ -10,10 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Optional
 from urllib.parse import urlparse
 
-try:
-    import httpx  # type: ignore
-except ImportError:  # pragma: no cover - fallback environnement httpx2 seul
-    import httpx2 as httpx  # type: ignore
+import httpx  # type: ignore
 
 _HAS_H2 = importlib.util.find_spec("h2") is not None
 
@@ -158,6 +155,7 @@ class HTTPTransport:
                 except Exception:
                     pass
             self._client = None
+            self._warmed_origins.clear()
 
     def stream_post_sse(
         self,
@@ -169,6 +167,7 @@ class HTTPTransport:
         total_timeout_s: float = 60.0,
         on_event: Optional[Callable[[SSEEvent], None]] = None,
         is_token_event: Optional[Callable[[SSEEvent], bool]] = None,
+        is_activity_event: Optional[Callable[[SSEEvent], bool]] = None,
     ) -> StreamResponse:
         """Exécute un POST streaming SSE (ou JSON) avec timeout TTFT strict et 0 retry caché."""
         ttft_s = max(0.2, float(ttft_timeout_s))
@@ -184,6 +183,7 @@ class HTTPTransport:
         client = self._get_client()
         t_start = time.monotonic()
         got_first_token = False
+        got_first_activity = False
         ttft_ms = 0
         events: list[SSEEvent] = []
 
@@ -241,7 +241,7 @@ class HTTPTransport:
                 cur_data_lines: list[str] = []
 
                 def _flush_event() -> None:
-                    nonlocal cur_event, cur_data_lines, got_first_token, ttft_ms
+                    nonlocal cur_event, cur_data_lines, got_first_token, got_first_activity, ttft_ms
                     if not cur_data_lines and not cur_event:
                         return
                     ev = SSEEvent(event=cur_event, data="\n".join(cur_data_lines))
@@ -260,14 +260,24 @@ class HTTPTransport:
                             counts_as_token = bool(ev.data.strip())
                         if counts_as_token:
                             got_first_token = True
+                            got_first_activity = True
                             ttft_ms = int((time.monotonic() - t_start) * 1000)
+                        elif not got_first_activity:
+                            counts_as_activity = False
+                            if is_activity_event is not None:
+                                try:
+                                    counts_as_activity = bool(is_activity_event(ev))
+                                except Exception:
+                                    counts_as_activity = False
+                            if counts_as_activity:
+                                got_first_activity = True
                     events.append(ev)
                     if on_event is not None:
                         on_event(ev)
 
                 for line in resp.iter_lines():
                     elapsed_s = time.monotonic() - t_start
-                    if not got_first_token and elapsed_s > ttft_s:
+                    if not got_first_activity and elapsed_s > ttft_s:
                         raise TTFTTimeoutError(ttft_s, int(elapsed_s * 1000))
                     if elapsed_s > total_s:
                         raise TimeoutError(f"Délai total dépassé ({total_s:.1f}s)")
@@ -301,7 +311,7 @@ class HTTPTransport:
             raise
         except httpx.ReadTimeout as exc:
             elapsed_ms = int((time.monotonic() - t_start) * 1000)
-            if not got_first_token:
+            if not got_first_activity:
                 raise TTFTTimeoutError(ttft_s, elapsed_ms) from exc
             raise TimeoutError(f"Flux interrompu après {elapsed_ms} ms") from exc
         except httpx.ConnectTimeout as exc:
@@ -316,7 +326,7 @@ class HTTPTransport:
                 raise TransportNetworkError(str(exc), latency_ms=latency_ms, url=url) from exc
             if _is_httpx_timeout(exc):
                 elapsed_ms = int((time.monotonic() - t_start) * 1000)
-                if not got_first_token:
+                if not got_first_activity:
                     raise TTFTTimeoutError(ttft_s, elapsed_ms) from exc
                 raise TimeoutError(str(exc)) from exc
             raise

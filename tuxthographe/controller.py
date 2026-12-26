@@ -38,8 +38,9 @@ from tuxthographe.core.http_transport import get_shared_transport
 from tuxthographe.core.key_pool import KeyPoolManager
 from tuxthographe.core.routing import HybridRouter
 from tuxthographe.core.uia_rules import should_allow_zero_selection_fallback
-from tuxthographe.engines.claude import ANTHROPIC_API_BASE
+from tuxthographe.engines.claude import ANTHROPIC_API_BASE, ClaudeEngine
 from tuxthographe.engines.gemini import GEMINI_REST_BASE
+from tuxthographe.engines.openai_compat import OpenAICompatibleEngine
 from tuxthographe.gemini_client import GeminiEngine
 from tuxthographe.llm_common import CorrectionResult, should_skip_text
 from tuxthographe.llm_factory import (
@@ -562,6 +563,11 @@ class TuxthographeController:
             self._work_queue.put(None)
             self._worker_thread.join(timeout=2.0)
             self._worker_thread = None
+        if self._is_real_ops:
+            try:
+                get_shared_transport().close()
+            except Exception:
+                pass
 
     def _on_hotkey_status(self, errors: list[str]) -> None:
         self.hotkey_errors = list(errors)
@@ -1353,10 +1359,13 @@ class TuxthographeController:
         """Exécute un test direct depuis la zone Bac à sable sans modifier la config active."""
         cfg = config_override or self.config
         provider_id, engine = self._get_engine_for_mode(mode_name, cfg)
-        api_key = cfg.get_effective_api_key(provider_id)
-        if provider_id != "openai_compatible" and not api_key:
-            raise RuntimeError(
-                f"Clé API manquante pour {provider_id}. Configure-la dans l'onglet Général & API."
+        is_override = config_override is not None and config_override is not self.config
+        use_direct_mock = not isinstance(engine, (GeminiEngine, ClaudeEngine, OpenAICompatibleEngine))
+        if not use_direct_mock and not self.router.has_any_available_provider(mode_name, cfg):
+            raise TuxCatalogError(
+                "TUX-API-KEY-MISSING",
+                f"Clé API manquante pour {provider_id}. Configure-la dans l'onglet Général & API.",
+                provider=provider_id,
             )
         if not text.strip():
             raise RuntimeError("Saisis un texte d'exemple avant de lancer le test.")
@@ -1401,11 +1410,19 @@ class TuxthographeController:
             original_text=text,
         )
         try:
-            result = engine.process_text(
+            result = self.router.process_text(
                 text,
                 mode_cfg,
                 system_prompt,
+                cfg,
+                exe_name=app_name,
+                window_title=title,
+                url=url,
                 timeout_s=cfg.get_timeout_s(mode_name),
+                engine_override=engine,
+                provider_override=provider_id,
+                direct_mock=use_direct_mock,
+                isolate_engines=is_override,
             )
             trace.provider = getattr(result, "provider", "") or provider_id
             trace.actual_model = result.model
@@ -1446,13 +1463,19 @@ class TuxthographeController:
             return result
         except Exception as exc:
             desc = classify_exception(exc, provider=provider_id)
-            friendly = format_provider_error(provider_id, exc)
+            friendly = (
+                format_catalog_error(exc, provider=provider_id, include_code=True)
+                if isinstance(exc, TuxCatalogError)
+                else format_provider_error(provider_id, exc)
+            )
             trace.outcome = "error"
             trace.error_code = desc.code
             trace.error_type = type(exc).__name__
             trace.error_message = str(exc)[:500]
             trace.error_friendly = friendly
             trace.error_traceback = traceback.format_exc(limit=8)
+            if isinstance(exc, TuxCatalogError) and exc.attempts:
+                trace.attempts = list(exc.attempts)
             self._finalize_trace(trace, t_start)
             raise
 

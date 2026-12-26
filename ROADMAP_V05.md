@@ -205,7 +205,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 
 ### PALIER 2 — Style Humain Naturel & Anti-Détection IA (Socle + Batterie de Tests + 2 Voies)
 - **Statut :** `[ ] À faire`
-- **Branche cible :** `v0.5/p2-natural-style-antislop`
+- **Branche cible :** `v05/p2-natural-style-antislop`
 
 #### Ce qui est à faire
 - [ ] **2.1** **Socle automatique par défaut : « Style naturel (éviter les tournures IA) »** *(0 ms de latence, 0 token en plus, compatible 100 % fournisseurs & Android)* :
@@ -256,7 +256,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 
 ### PALIER 3 — Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (Desktop)
 - **Statut :** `[ ] À faire`
-- **Branche cible :** `v0.5/p3-local-ai-desktop`
+- **Branche cible :** `v05/p3-local-ai-desktop`
 
 #### Ce qui est à faire
 - [ ] **3.1** **Sonde matériel (`hardware_probe.py`)** :
@@ -305,7 +305,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 
 ### PALIER 4 — Auto-Mise à Jour GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (Desktop)
 - **Statut :** `[ ] À faire`
-- **Branche cible :** `v0.5/p4-updater-crash-qr-help`
+- **Branche cible :** `v05/p4-updater-crash-qr-help`
 
 #### Ce qui est à faire
 - [ ] **4.1** **Refonte `updater.py` (Vérification silencieuse au démarrage)** :
@@ -355,7 +355,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 
 ### PALIER 5 — Refonte Complète de l'UI Desktop (Modulaire, Mode Simple/Avancé & Tutoriel 4 Étapes)
 - **Statut :** `[ ] À faire`
-- **Branche cible :** `v0.5/p5-desktop-ui-wizard`
+- **Branche cible :** `v05/p5-desktop-ui-wizard`
 
 #### Ce qui est à faire
 - [ ] **5.1** **Éclatement complet du monolithe `ui.py` (2 704 lignes) en package `tuxthographe/ui/`** :
@@ -408,7 +408,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 
 ### PALIER 6 — Refonte Android : Clavier Anti-Reboot, Multi-Clés, QR Scanner, MAJ, Bug Report, Mode Simple & Tutoriel
 - **Statut :** `[ ] À faire`
-- **Branche cible :** `v0.5/p6-android-core-ime-ux`
+- **Branche cible :** `v05/p6-android-core-ime-ux`
 
 #### Ce qui est à faire
 - [ ] **6.1** **Correction racine du bug clavier au redémarrage (« Ceinture + Bretelles »)** :
@@ -460,7 +460,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 
 ### PALIER 7 — IA Locale Android Complète (Grammalecte QuickJS, Stockage Interne/SD, `WorkManager` & Processus `:llm`)
 - **Statut :** `[ ] À faire`
-- **Branche cible :** `v0.5/p7-android-local-ai`
+- **Branche cible :** `v05/p7-android-local-ai`
 
 #### Ce qui est à faire
 - [ ] **7.1** **Sonde matériel & réseau Android (`HardwareProbe.kt` & `NetworkProbe.kt`)** :
@@ -506,7 +506,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 
 ### PALIER 8 — Passe Finale UX, Tutoriel & « Test Yeux Neufs » (Desktop + Android)
 - **Statut :** `[ ] À faire`
-- **Branche cible :** `v0.5/p8-ux-polish-audit`
+- **Branche cible :** `v05/p8-ux-polish-audit`
 
 #### Ce qui est à faire
 - [ ] **8.1** **Relecture complète « Yeux Neufs »** de chaque écran, chaque bouton, chaque message d'erreur `TUX-*`, chaque explication pédagogique (`Style naturel`, `Patch`, `Empreinte`, `Grammalecte`, `Carte SD`, `Liste noire`, `Clavier compagnon`) et chaque étape des 2 tutoriels (Desktop & Android).
@@ -538,7 +538,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 
 ### PALIER 9 — Packaging Multi-OS Léger, Recette Finale & Publication v0.5.0
 - **Statut :** `[ ] À faire`
-- **Branche cible :** `v0.5/p9-packaging-release`
+- **Branche cible :** `v05/p9-packaging-release`
 
 #### Ce qui est à faire
 - [ ] **9.1** **Packaging Windows léger sans droits admin (CI GitHub Actions)** :
@@ -583,3 +583,4 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | 2026-12-26 | Palier 1 — Prompt 1 (`go palier 1`, branche `v05/p1-core-routing-latency`) | Création `tuxthographe/core/` (`error_catalog`, `http_transport`, `key_pool`, `privacy`, `uia_rules`, `routing`) & `tuxthographe/engines/` (`base`, `gemini`, `claude`, `openai_compat`, `registry`), façades rétrocompatibles, `httpx[http2]` dans `requirements.txt`/`flake.nix`/`shell.nix`, pools multi-clés DPAPI, `PROFILES_SCHEMA_VERSION = 3` (`mail_pro`), prompts compactés, UIA `50033` chirurgical, télémétrie enrichie, 9 nouveaux tests Palier 1 | Note branche : Git interdit `v0.5/*` lorsque la branche `v0.5` existe → branche `v05/p1-core-routing-latency`. Deux bugs réels attrapés et corrigés par les tests : `openai_compatible` compté disponible sans clé ni URL locale, et coffres web (`vault.bitwarden.com`) absents des mots-clés liste noire. Tests Python **103/103 OK** + CLI `--version`/`--diagnose` OK. Questions `Q1.1` à `Q1.6` prêtes. |
 | 2026-12-26 | Palier 1 — Prompt 2 (réponses rapides enregistrées) | Consignation `Q1.1` à `Q1.6` dans `ROADMAP_V05.md` | Choix clés : TTFT `4,0 s`, bascule inter-fournisseurs active par défaut, liste noire **vide par défaut** (à remplir par l'utilisateur), invitation à installer hors-ligne (15 Mo) sur `TUX-PRIV-BLOCK`, cooldowns `60 s`/`1 h`, liste UIA `50033` validée. Prêt pour `go affinage`. |
 | 2026-12-26 | Palier 1 — Prompt 3 (`go` / affinage & clôture, intégré dans `v0.5`) | Passage `ttft_timeout_s = 4.0`, `DEFAULT_PRIVACY_BLACKLIST_* = []` (+ `SUGGESTED_PRIVACY_BLACKLIST_*` opt-in), champ `stored_key_counts` en entiers dans `--diagnose`, tests Palier 1 mis à jour, fusion `--ff-only` dans `v0.5` | Palier 1 marqué `[x] Validé & affiné` après **103/103 tests Python OK** + CLI `--version`/`--diagnose` OK (`ttft_timeout_s: 4.0`, `privacy_blacklist_count: 0`, `stored_key_counts` entiers, 0 secret). `main` reste intacte sur `v0.4.0`. Prêt pour `go palier 2`. |
+| 2026-12-26 | Audit pro & durcissement Paliers 0 & 1 (branche `v0.5`) | Correctifs complets des 10 points d'audit : `is_activity_event` SSE / `thinking_delta` Claude / TTFT adaptatif `low`/`high`, fallback `429 RPM` mono-clé sans verrouiller la clé, zéro multiplication des retries `503`/`504`/`TTFT` sur multi-clés, bascule `TransportNetworkError`, propagation `attempts` & `TUX-*`, routage `run_sandbox_test` via `HybridRouter` (`isolate_engines`), `close()` du transport partagé, suppression fallback `httpx2`, remplacement strict index 0 dans `set_provider_api_key`, frontières de mots regex dans `privacy.py` (+ `bnpparibas`), parité Linux `uia_rules.py`, triggers CI `v05/*` + branches Paliers 2–9 alignées | Tous les angles morts critiques/moyens/mineurs trouvés lors de l'audit des Paliers 0 et 1 sont corrigés avec tests de non-régression dédiés avant de démarrer le Palier 2. |

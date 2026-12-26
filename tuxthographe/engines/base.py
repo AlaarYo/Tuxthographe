@@ -50,11 +50,12 @@ def parse_sse_json(data: str) -> Optional[dict[str, Any]]:
 
 
 def compute_effective_ttft_timeout(mode_cfg: Any, base_ttft_s: float, total_timeout_s: float) -> float:
-    """Calcule le délai TTFT effectif (un peu plus souple en reformulation avec réflexion)."""
+    """Calcule le délai TTFT effectif (marge adaptée lorsque la réflexion est active)."""
     base = max(0.2, float(base_ttft_s))
     total = max(base, float(total_timeout_s))
-    name = str(getattr(mode_cfg, "name", "fast") or "fast").lower()
-    power = str(getattr(mode_cfg, "power_level", "minimal") or "minimal").lower()
-    if name == "reformulate" and power in ("medium", "high", "xhigh"):
-        return min(total, max(base, base * 1.6))
+    power = str(getattr(mode_cfg, "power_level", "minimal") or "minimal").strip().lower()
+    if power == "low":
+        return min(total, max(base, base * 2.0))
+    if power in ("medium", "high", "xhigh"):
+        return min(total, max(base, base * 3.0))
     return min(total, base)

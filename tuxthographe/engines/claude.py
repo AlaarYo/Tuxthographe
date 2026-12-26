@@ -170,6 +170,24 @@ def _is_claude_token_event(ev: SSEEvent) -> bool:
     return False
 
 
+def _is_claude_activity_event(ev: SSEEvent) -> bool:
+    obj = parse_sse_json(ev.data)
+    if obj is None:
+        return False
+    ev_type = obj.get("type")
+    if ev_type == "content_block_start":
+        return True
+    if ev_type == "content_block_delta":
+        delta = obj.get("delta") or {}
+        if isinstance(delta, dict):
+            dtype = delta.get("type")
+            if dtype == "text_delta" and bool(delta.get("text")):
+                return True
+            if dtype == "thinking_delta" and bool(delta.get("thinking")):
+                return True
+    return False
+
+
 class ClaudeEngine:
     """Wrapper persistant autour de l'API Messages Anthropic (HTTP/2 SSE + keep-alive)."""
 
@@ -312,6 +330,7 @@ class ClaudeEngine:
                     ttft_timeout_s=eff_ttft,
                     total_timeout_s=float(timeout_s),
                     is_token_event=_is_claude_token_event,
+                    is_activity_event=_is_claude_activity_event,
                 ), payload
             except HTTPTransportError as exc:
                 raise ClaudeAPIError(
