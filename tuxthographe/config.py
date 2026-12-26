@@ -593,7 +593,7 @@ class AppConfig:
     surgical_patch_enabled: bool = True
     surgical_patch_min_chars: int = 200
     style_footprint_enabled: bool = False
-    style_footprint_scope: str = "global"
+    style_footprint_scope: str = "per_profile"
     style_footprint_examples: list[str] = field(default_factory=list)
     style_footprint_by_profile: dict[str, list[str]] = field(default_factory=dict)
     show_style_metrics_in_sandbox: bool = False
@@ -622,7 +622,7 @@ class AppConfig:
         except (TypeError, ValueError):
             self.surgical_patch_min_chars = 200
         if self.style_footprint_scope not in {"global", "per_profile"}:
-            self.style_footprint_scope = "global"
+            self.style_footprint_scope = "per_profile"
         self.style_footprint_examples = sanitize_style_examples(
             self.style_footprint_examples, max_examples=STYLE_FOOTPRINT_MAX_EXAMPLES
         )
@@ -801,6 +801,21 @@ class AppConfig:
             if profile.id == "default":
                 return profile
         return self.profiles[-1] if self.profiles else default_profiles()[-1]
+
+    def has_custom_reformulate_prompt(self) -> bool:
+        """Retourne True si l'utilisateur a personnalisé le prompt de reformulation."""
+        current = (self.reformulate_mode.system_prompt or "").strip()
+        if not current:
+            return False
+        return current not in (
+            DEFAULT_REFORMULATE_PROMPT.strip(),
+            CLASSIC_REFORMULATE_PROMPT.strip(),
+        )
+
+    def apply_natural_reformulate_prompt(self) -> None:
+        """Applique explicitement le nouveau prompt naturel sur le mode Reformulation."""
+        self.reformulate_mode.system_prompt = DEFAULT_REFORMULATE_PROMPT
+        self.natural_style_enabled = True
 
     def get_style_footprint_examples(self, profile_id: str = "default") -> list[str]:
         """Retourne la liste des exemples d'empreinte de style actifs (global ou par profil)."""
@@ -1067,7 +1082,7 @@ class AppConfig:
             if not isinstance(data.get("surgical_patch_min_chars", 200), bool)
             else 200,
             style_footprint_enabled=bool(data.get("style_footprint_enabled", False)),
-            style_footprint_scope=str(data.get("style_footprint_scope", "global") or "global").strip().lower(),
+            style_footprint_scope=str(data.get("style_footprint_scope", "per_profile") or "per_profile").strip().lower(),
             style_footprint_examples=data.get("style_footprint_examples")
             if isinstance(data.get("style_footprint_examples"), list)
             else [],

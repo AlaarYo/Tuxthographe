@@ -34,6 +34,11 @@ STYLE_UI_COPY: dict[str, dict[str, str]] = {
             "Désactivé : revient à un style plus classique et soutenu, avec davantage de "
             "formules de rédaction traditionnelles."
         ),
+        "apply_prompt_button": "Appliquer le nouveau prompt naturel",
+        "custom_prompt_notice": (
+            "Vous utilisez un prompt de reformulation personnalisé : il a été conservé tel quel. "
+            "Vous pouvez appliquer le nouveau style naturel à tout moment."
+        ),
     },
     "surgical_patch": {
         "title": "Correction chirurgicale (textes moyens et longs)",
@@ -66,6 +71,7 @@ STYLE_UI_COPY: dict[str, dict[str, str]] = {
         "preserved_label": "Style préservé",
         "modified_label": "% modifié",
         "cliches_avoided_label": "Tournures IA évitées",
+        "visibility_note": "Affiché uniquement lorsque les options avancées sont activées.",
     },
 }
 
@@ -315,6 +321,7 @@ def clean_llm_typography(
     candidate_text: str,
     *,
     enabled: bool = True,
+    normalize_apostrophes: bool = False,
 ) -> str:
     """Nettoie les tics typographiques ajoutés par les LLMs uniquement s'ils étaient absents de l'original.
 
@@ -359,8 +366,8 @@ def clean_llm_typography(
     if "–" not in orig and "–" in out:
         out = _EN_DASH_SPACED_RE.sub(", ", out)
 
-    # 6. Apostrophe typographique ’ -> ' uniquement si l'original utilisait ' sans ’
-    if "'" in orig and "’" not in orig and "’" in out:
+    # 6. Apostrophe typographique ’ -> ' uniquement si explicitement demandé (conservée par défaut selon Q2.6)
+    if normalize_apostrophes and "'" in orig and "’" not in orig and "’" in out:
         out = out.replace("’", "'")
 
     # 7. Micro-nettoyage ponctuation/espaces intra-ligne

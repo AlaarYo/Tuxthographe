@@ -170,9 +170,9 @@ STYLE_CORPUS: tuple[StyleCorpusItem, ...] = (
         category="typo_guard",
         original="J'arrive demain et j'apporte l'ordi pour qu'on regarde ensemble.",
         v04_slop_output="J’arrive demain et j’apporte l’ordi pour qu’on regarde ensemble.",
-        v05_natural_output="J'arrive demain et j'apporte l'ordi pour qu'on regarde ensemble.",
-        expect_removed_tokens=("’",),
-        expect_preserve_tokens=("J'arrive", "l'ordi"),
+        v05_natural_output="J’arrive demain et j’apporte l’ordi pour qu’on regarde ensemble.",
+        expect_preserve_tokens=("J’arrive", "l’ordi"),
+        expect_removed_tokens=(),
     ),
 )
 

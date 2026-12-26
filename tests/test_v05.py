@@ -1129,6 +1129,16 @@ class TestPalier2NaturalStyleAndTwoWays(unittest.TestCase):
         self.assertTrue(cfg.surgical_patch_enabled)
         self.assertEqual(cfg.surgical_patch_min_chars, 200)
         self.assertFalse(cfg.style_footprint_enabled)
+        self.assertEqual(cfg.style_footprint_scope, "per_profile")
+        self.assertFalse(cfg.has_custom_reformulate_prompt())
+        self.assertTrue(custom.has_custom_reformulate_prompt())
+        custom.natural_style_enabled = False
+        custom.apply_natural_reformulate_prompt()
+        self.assertFalse(custom.has_custom_reformulate_prompt())
+        self.assertTrue(custom.natural_style_enabled)
+        self.assertEqual(custom.reformulate_mode.system_prompt, DEFAULT_REFORMULATE_PROMPT)
+        # Re-crée custom pour la suite des vérifications de rendu personnalisé
+        custom = AppConfig.from_dict({"reformulate_mode": {"system_prompt": custom_prompt}})
 
         prof = cfg.get_profile_by_id("default")
         rendered_nat = render_system_prompt(cfg.reformulate_mode, prof, [], natural_style_enabled=True)
@@ -1205,9 +1215,18 @@ class TestPalier2NaturalStyleAndTwoWays(unittest.TestCase):
         cand_plain = "Regarde `a — **b**` et __init__ et 2020–2025 sur https://example.org/test."
         self.assertEqual(clean_llm_typography(orig_plain, cand_plain, enabled=True), cand_plain)
 
-        # Apostrophe typographique normalisée uniquement si l'original utilisait ' sans ’
+        # Apostrophe typographique conservée par défaut (Q2.6), normalisable seulement sur demande explicite
         self.assertEqual(
             clean_llm_typography("J'arrive l'après-midi.", "J’arrive l’après-midi.", enabled=True),
+            "J’arrive l’après-midi.",
+        )
+        self.assertEqual(
+            clean_llm_typography(
+                "J'arrive l'après-midi.",
+                "J’arrive l’après-midi.",
+                enabled=True,
+                normalize_apostrophes=True,
+            ),
             "J'arrive l'après-midi.",
         )
 
@@ -1345,7 +1364,7 @@ class TestPalier2NaturalStyleAndTwoWays(unittest.TestCase):
             "On fait simple : on valide cette version et on ajuste si besoin.",
             "Pas de souci pour décaler à jeudi, dis-moi l'heure qui t'arrange.",
         ]
-        cfg = AppConfig(style_footprint_enabled=True, style_footprint_examples=samples)
+        cfg = AppConfig(style_footprint_enabled=True, style_footprint_scope="global", style_footprint_examples=samples)
         prof = cfg.get_profile_by_id("default")
         p_ref = render_system_prompt(
             cfg.reformulate_mode,
@@ -1417,6 +1436,10 @@ class TestPalier2NaturalStyleAndTwoWays(unittest.TestCase):
         copy_map = get_style_ui_copy()
         for key in ("natural_style", "surgical_patch", "style_footprint", "style_metrics"):
             self.assertIn(key, copy_map)
+        self.assertEqual(
+            copy_map["natural_style"]["apply_prompt_button"],
+            "Appliquer le nouveau prompt naturel",
+        )
 
         banned = ("dpapi", "sse", "ttft", "regex", "json", "mmap", "payload")
         all_copy = " ".join(v for section in copy_map.values() for v in section.values()).lower()

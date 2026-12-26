@@ -570,7 +570,7 @@ class TelemetryManager:
             "surgical_patch_enabled": bool(getattr(config, "surgical_patch_enabled", True)),
             "surgical_patch_min_chars": int(getattr(config, "surgical_patch_min_chars", 200)),
             "style_footprint_enabled": bool(getattr(config, "style_footprint_enabled", False)),
-            "style_footprint_scope": str(getattr(config, "style_footprint_scope", "global")),
+            "style_footprint_scope": str(getattr(config, "style_footprint_scope", "per_profile")),
             "style_footprint_count": (
                 len(getattr(config, "style_footprint_examples", ()))
                 + sum(len(v) for v in (getattr(config, "style_footprint_by_profile", {}) or {}).values())

@@ -87,7 +87,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | :---: | :--- | :---: | :---: | :--- |
 | **0** | Base propre, Logo Tux Professeur, Audit GitHub & CI Release | `[x] Validé & affiné` | ~10–30 Mo | Helium (High) / Orchestrator |
 | **1** | Cœur Réseau Ultra-Rapide, Multi-Clés, Routage & Correctifs Traces PC | `[x] Validé & affiné` | ~30–100 Mo | Orchestrator (Neon High) |
-| **2** | Style Humain Naturel & Anti-Détection IA (Socle + Tests + 2 Voies) | `[~] Codé — en attente de réponses` | ~15–40 Mo | Orchestrator (Neon High) |
+| **2** | Style Humain Naturel & Anti-Détection IA (Socle + Tests + 2 Voies) | `[x] Validé & affiné` | ~15–40 Mo | Orchestrator (Neon High) |
 | **3** | Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (PC) | `[ ] À faire` | ~60–150 Mo *(+1,2–2,5 Go si test réel GGUF)* | Orchestrator (Neon High) |
 | **4** | Auto-MAJ GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (PC) | `[ ] À faire` | ~30–80 Mo | Orchestrator (Neon High) |
 | **5** | Refonte UI Desktop Modulaire, Mode Simple/Avancé & Tutoriel 4 Étapes | `[ ] À faire` | ~10–30 Mo | Orchestrator (Neon High) |
@@ -204,8 +204,8 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 ---
 
 ### PALIER 2 — Style Humain Naturel & Anti-Détection IA (Socle + Batterie de Tests + 2 Voies)
-- **Statut :** `[~] Codé — en attente de réponses`
-- **Branche cible :** `v05/p2-natural-style-antislop`
+- **Statut :** `[x] Validé & affiné`
+- **Branche cible :** `v05/p2-natural-style-antislop` → intégrée dans **`v0.5`**
 
 #### Ce qui est à faire
 - [x] **2.1** **Socle automatique par défaut : « Style naturel (éviter les tournures IA) »** *(0 ms de latence, 0 token en plus, compatible 100 % fournisseurs & Android)* :
@@ -213,25 +213,26 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
   - Refonte de `DEFAULT_REFORMULATE_PROMPT` (ancien archivé sous `V05_P1_DEFAULT_REFORMULATE_PROMPT` pour migration douce) et des profils (`default`, `mail_pro`, `forum`) : remplacer *« sublime / enrichis »* (qui fabriquait le style administratif/ChatGPT du Retour #3) par des consignes positives de sobriété directe, conservation du rythme naturel des phrases (*burstiness* / alternance phrases courtes et longues), évitement des clichés IA français (*« il convient de… », « il est essentiel… », « en somme », « en outre », « de surcroît », « dans le paysage de… », « crucial », « incontournable »*, règle de trois systématique).
 - [x] **2.2** **Post-nettoyage typographique déterministe (`tuxthographe/core/natural_style.py` + `llm_common.py`)** :
   - Supprimer automatiquement les tics typographiques ajoutés par les LLMs (`—` tiret cadratin, ` – ` espacé, `###` titres, `**gras**`, `__gras avec espace__`, guillemets enveloppants ou listes à puces non demandées) **uniquement lorsqu'ils étaient absents du texte d'origine**, avec protection stricte du code (blocs/inline), URLs, `#hashtags`, `__init__` et plages numériques `2020–2025`.
-  - Normalisation apostrophe typographique `’` → `'` uniquement si l'original utilisait `'` sans `’`.
+  - Apostrophes typographiques `’` **conservées par défaut** selon `Q2.6` (paramètre optionnel `normalize_apostrophes=False`).
 - [x] **2.3** **Batterie de tests automatisée sur corpus français (`tests/benchmark_natural_style.py`)** :
   - Corpus varié (10 textes Style Naturel + 9 scénarios Patch JSON : chat/Discord, mails pro Retour #3, paragraphes longs avec vraies fautes, garde-fous typographie volontaire).
-  - Résultats mesurés hors-ligne (**22,1 ms total**, soit **1,163 ms / texte** < 5 ms) :
-    - Distance d'édition moyenne : `v0.4 = 44,2 %` vs `v0.5 = 3,5 %`
+  - Résultats mesurés hors-ligne (**22,8 ms total**, soit **1,2 ms / texte** < 5 ms) :
+    - Distance d'édition moyenne : `v0.4 = 44,2 %` vs `v0.5 = 4,1 %`
     - Clichés IA ajoutés : `v0.4 = 28` vs `v0.5 = 0`
     - Tics typographiques retirés : `9` (`—`, `**gras**`, `###`, puces)
     - *Burstiness* préservée : `v0.4 = 8/10` vs `v0.5 = 10/10`
-    - Score préservation moyen : `v0.4 = 44,0/100` vs `v0.5 = 97,7/100`
+    - Score préservation moyen : `v0.4 = 44,0/100` vs `v0.5 = 97,3/100`
     - Voie A (Patch JSON) : succès chirurgical **`100,0 %` (5/5)**, exactitude grammaticale **`100,0 %`**, sécurité repli transparent **`100,0 %` (4/4)**, corruptions **`0`**, fuites JSON **`0`**, modification moyenne **`3,7 %`** → **verdict : activer par défaut** (dès 200 car. en Correction Rapide).
 - [x] **2.4** **Voie A — « Correction Chirurgicale » (`tuxthographe/core/surgical_patch.py`) pour le mode Rapide** :
   - Sur textes moyens/longs (≥ 200 caractères, ≤ 6 000 car.), demander au LLM uniquement les micro-corrections locales (`[{"find": "...", "replace": "..."}]`), appliquées atomiquement et déterministement sur le texte exact de l'utilisateur (désambiguïsation `occurrence` / contexte + vérification anti-chevauchement & anti-fuite JSON).
   - **Repli 100 % transparent** vers le mode texte complet si le JSON est invalide, ambigu ou incomplet (`SURGICAL_FALLBACK` dans `attempts`).
   - Activée par défaut (`surgical_patch_enabled = True`, `surgical_patch_min_chars = 200`) suite au verdict du benchmark.
 - [x] **2.5** **Voie B — « Empreinte de mon style » (*Few-Shot* personnel 3–5 exemples)** :
-  - Champs `style_footprint_enabled`, `style_footprint_scope` (`"global"` / `"per_profile"`), `style_footprint_examples` et `style_footprint_by_profile` (plafond strict 5 exemples × 500 car., sanitisation secrets & balises `<texte>`, helper 1-clic `add_style_footprint_example` depuis `HistoryEntry`, export/import portable, compteur seul exposé en télémétrie).
+  - Champs `style_footprint_enabled`, `style_footprint_scope` (**`"per_profile"` par défaut** selon `Q2.3`, `"global"` disponible), `style_footprint_examples` et `style_footprint_by_profile` (plafond strict 5 exemples × 500 car., sanitisation secrets & balises `<texte>`, helper 1-clic `add_style_footprint_example` depuis `HistoryEntry`, export/import portable, compteur seul exposé en télémétrie).
   - Injection propre en *Few-Shot* uniquement en mode `reformulate` (jamais en `fast`).
-- [x] **2.6** **Textes pédagogiques prêts pour l'UI (`STYLE_UI_COPY` / `get_style_ui_copy()`)** :
+- [x] **2.6** **Textes pédagogiques prêts pour l'UI (`STYLE_UI_COPY` / `get_style_ui_copy()`) & bouton prompt naturel** :
   - Descriptions courtes, claires et sans jargon développeur (test automatisé anti-jargon sur `DPAPI`, `SSE`, `TTFT`, `regex`, `JSON`, `mmap`, `payload`).
+  - Helpers `has_custom_reformulate_prompt()` / `apply_natural_reformulate_prompt()` et bouton `« Appliquer le nouveau prompt naturel »` câblé dans `tuxthographe/ui.py` (`Q2.2`).
 
 #### Techniques sûres vs Pièges évités
 - **Technique sûre :** Socle anti-tics + post-nettoyage typographique (0 coût, 0 latence, 100 % réversible).
@@ -593,3 +594,4 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | 2026-12-26 | Audit pro & durcissement Paliers 0 & 1 (branche `v0.5`) | Correctifs complets des 10 points d'audit : `is_activity_event` SSE / `thinking_delta` Claude / TTFT adaptatif `low`/`high`, fallback `429 RPM` mono-clé sans verrouiller la clé, zéro multiplication des retries `503`/`504`/`TTFT` sur multi-clés, bascule `TransportNetworkError`, propagation `attempts` & `TUX-*`, routage `run_sandbox_test` via `HybridRouter` (`isolate_engines`), `close()` du transport partagé, suppression fallback `httpx2`, remplacement strict index 0 dans `set_provider_api_key`, frontières de mots regex dans `privacy.py` (+ `bnpparibas`), parité Linux `uia_rules.py`, triggers CI `v05/*` + branches Paliers 2–9 alignées | Tous les angles morts critiques/moyens/mineurs trouvés lors de l'audit des Paliers 0 et 1 sont corrigés avec tests de non-régression dédiés avant de démarrer le Palier 2. |
 | 2026-12-26 | Palier 2 — Prompt 1 (`go palier 2`, branche `v05/p2-natural-style-antislop`) | Création `tuxthographe/core/natural_style.py` & `tuxthographe/core/surgical_patch.py`, refonte `DEFAULT_REFORMULATE_PROMPT` + `CLASSIC_REFORMULATE_PROMPT` (migration douce `V05_P1_DEFAULT_REFORMULATE_PROMPT`), post-nettoyage typographique déterministe dans `llm_common.py`, support `natural_style_cleanup` dans les 3 moteurs (+ cache rapide Gemini), intégration Voie A Patch JSON + repli transparent dans `HybridRouter`, Voie B Empreinte Few-Shot (`global`/`per_profile`, max 5, sanitisation, télémétrie compteur seul), `STYLE_UI_COPY` zéro jargon, benchmark `tests/benchmark_natural_style.py` & 5 nouveaux tests dans `tests/test_v05.py` | Benchmark corpus français : clichés IA `28 → 0`, édition moyenne `44,2 % → 3,5 %`, *burstiness* `8/10 → 10/10`, score préservation `44,0 → 97,7/100`, Voie A **`100 %` succès / `100 %` sécurité repli / `0` corruption / `0` fuite JSON**, perf `1,163 ms/texte`. Suite complète **115/115 OK** + CLI `--version`/`--diagnose` OK. Questions `Q2.1` à `Q2.6` prêtes. |
 | 2026-12-26 | Palier 2 — Prompt 2 (réponses rapides enregistrées) | Consignation `Q2.1` à `Q2.6` dans `ROADMAP_V05.md` | Décisions clés : ton `Mail / Pro` naturel & pro, bouton « Appliquer le nouveau prompt naturel » si prompt perso v0.4, Empreinte *par profil* par défaut (`per_profile`), indicateur Zone d'essai en Mode Avancé seul, Voie A activée par défaut dès 200 car., **conservation des apostrophes typographiques `’`**. Prêt pour `go affinage`. |
+| 2026-12-26 | Palier 2 — Prompt 3 (`go` / affinage & clôture, intégré dans `v0.5`) | Conservation par défaut de `’` (`normalize_apostrophes=False`), `style_footprint_scope = "per_profile"` par défaut, `has_custom_reformulate_prompt()` / `apply_natural_reformulate_prompt()` + bouton « Appliquer le nouveau prompt naturel » dans `ui.py`, libellés `STYLE_UI_COPY` complétés (`Q2.2`, `Q2.4`), tests & benchmark mis à jour, fusion `--ff-only` dans `v0.5` | Palier 2 marqué `[x] Validé & affiné` après **115/115 tests Python OK** (19,3 s), benchmark **`97,3/100`** / clichés `28 → 0` / Voie A **`100 %`** (`0` corruption, `0` fuite JSON, `1,2 ms/texte`), et CLI `--version`/`--diagnose` OK (`style_footprint_scope: "per_profile"`, 0 secret). `main` reste intacte sur `v0.4.0`. Prêt pour `go palier 3`. |

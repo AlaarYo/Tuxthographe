@@ -101,3 +101,7 @@ python3 main.py --diagnose
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
+
+## À propos & Crédits
+
+Pour découvrir la démarche derrière Tuxthographe (critique sociale de l'orthographe, genèse du projet assistée par IA, appel aux contributions et note personnelle de l'autrice), consulte [CREDITS.md](CREDITS.md) — également accessible directement dans l'application via **À propos & Crédits**.

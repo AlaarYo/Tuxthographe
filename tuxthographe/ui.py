@@ -631,6 +631,18 @@ class TuxthographeApp:
             command=self._on_open_shortcuts_help,
         ).pack(fill="x")
 
+        ctk.CTkButton(
+            sb_bottom,
+            text="À propos & Crédits",
+            height=28,
+            font=self._font(11),
+            fg_color="transparent",
+            hover_color=p.nav_hover_bg,
+            text_color=p.text_muted,
+            anchor="w",
+            command=self._on_open_about_dialog,
+        ).pack(fill="x")
+
         # Conteneur droit : bandeau d'alerte + pages scrollables
         content_wrap = ctk.CTkFrame(middle, fg_color=p.window_bg, corner_radius=0)
         content_wrap.pack(side="left", fill="both", expand=True)
@@ -1212,6 +1224,13 @@ class TuxthographeApp:
             text="Aperçu du prompt final",
             height=32,
             command=self._on_preview_prompt,
+            **self._sec_btn_kwargs(),
+        ).pack(side="left", padx=(0, 8))
+        ctk.CTkButton(
+            footer,
+            text="Appliquer le nouveau prompt naturel",
+            height=32,
+            command=self._on_apply_natural_reformulate_prompt,
             **self._sec_btn_kwargs(),
         ).pack(side="left")
 
@@ -2396,6 +2415,17 @@ class TuxthographeApp:
         self._sandbox_input.insert("1.0", text)
         self._sandbox_input.focus_set()
 
+    def _on_apply_natural_reformulate_prompt(self) -> None:
+        self._draft_config.apply_natural_reformulate_prompt()
+        if self._current_mode_tab != "reformulate":
+            self._mode_selector.set("Reformulation soignée")
+            self._on_mode_segment_changed("Reformulation soignée")
+        else:
+            self._prompt_textbox.delete("1.0", "end")
+            self._prompt_textbox.insert("1.0", DEFAULT_REFORMULATE_PROMPT)
+        self._mark_dirty()
+        self._set_status("Nouveau prompt naturel appliqué (clique Enregistrer).", "success")
+
     def _on_reset_current_prompt(self) -> None:
         default_prompt = (
             DEFAULT_REFORMULATE_PROMPT if self._current_mode_tab == "reformulate" else DEFAULT_FAST_PROMPT
@@ -2519,6 +2549,56 @@ class TuxthographeApp:
                 text_color=p.text_primary,
                 anchor="w",
             ).pack(side="left", fill="x", expand=True)
+
+        ctk.CTkButton(win, text="Fermer", width=100, command=win.destroy, **self._prim_btn_kwargs()).pack(
+            pady=(0, 14)
+        )
+
+    def _on_open_about_dialog(self) -> None:
+        p = self._palette
+        win = ctk.CTkToplevel(self.root)
+        win.title("À propos & Crédits — Tuxthographe")
+        win.geometry("620x520")
+        win.configure(fg_color=p.window_bg)
+        win.transient(self.root)
+        win.grab_set()
+        _apply_window_icon(win, self._ico_path)
+        win.bind("<Escape>", lambda _e: win.destroy())
+
+        ctk.CTkLabel(
+            win,
+            text=f"Tuxthographe v{__version__} — Note de l'autrice & Crédits",
+            font=self._font(15, "bold"),
+            text_color=p.text_primary,
+        ).pack(anchor="w", padx=20, pady=(16, 10))
+
+        credits_path = Path(__file__).resolve().parent.parent / "CREDITS.md"
+        try:
+            raw_text = credits_path.read_text(encoding="utf-8")
+        except OSError:
+            raw_text = (
+                "Pourquoi Tuxthographe existe\n\n"
+                "En France, la maîtrise de l'orthographe fonctionne souvent comme un marqueur social "
+                "et un outil de domination. Tuxthographe a été créé pour aider un maximum de personnes "
+                "face à cette discrimination."
+            )
+
+        # Nettoyage léger des titres Markdown pour une lecture fluide dans le CTkTextbox
+        display_lines = []
+        for line in raw_text.splitlines():
+            stripped = line.lstrip("#").strip() if line.startswith("#") else line
+            display_lines.append(stripped)
+        display_text = "\n".join(display_lines).strip()
+
+        box = ctk.CTkTextbox(
+            win,
+            font=self._font(12),
+            wrap="word",
+            **self._textbox_kwargs(),
+        )
+        box.pack(fill="both", expand=True, padx=20, pady=(0, 14))
+        box.insert("1.0", display_text)
+        box.configure(state="disabled")
 
         ctk.CTkButton(win, text="Fermer", width=100, command=win.destroy, **self._prim_btn_kwargs()).pack(
             pady=(0, 14)
