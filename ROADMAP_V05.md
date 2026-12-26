@@ -1,0 +1,568 @@
+# ROADMAP_V05.md — Plan Directeur Vivant de Tuxthographe v0.5.0
+
+> **Fichier mémoire partagé entre TOUTES les discussions IA (Antigravity, Claude Code, Gemini, Codex, etc.).**
+> Ce document rassemble **100 % des idées, décisions, audits, techniques, tests et questions** issus de toutes les discussions préparatoires pour la grosse refonte **v0.5.0** (destinée à être ouverte aux proches).
+>
+> **Deux mots d'ordre absolus :** **SOLIDITÉ** et **ACCESSIBILITÉ**.
+
+---
+
+## 1. Mode d'emploi pour les discussions IA (LIRE EN PREMIER)
+
+### Règles de lecture et d'écriture (fichier vivant)
+- **Toute discussion qui travaille sur Tuxthographe v0.5 doit lire ce fichier en premier.**
+- **Toute discussion peut modifier ce fichier** pour :
+  - ajouter une nouvelle idée ou sous-tâche (avec une explication courte du *pourquoi*),
+  - retirer ou déplacer un point (ne pas effacer silencieusement : barrer ou noter le retrait + la raison dans le **Journal des modifications** en fin de fichier),
+  - cocher les cases `[ ]` → `[-]` (en cours) → `[x]` (terminé),
+  - ajouter des **questions rapides** dans la section du palier concerné,
+  - consigner les réponses de l'utilisatrice et les choix d'affinage.
+- **Toujours respecter les règles critiques de `AGENTS.md`** (isolation multi-OS `win32_ops`/`linux_ops`, rétrocompatibilité `AppConfig.api_key`, Adaptive Thinking Claude sans `temperature`, `DEVNULL` sur `wl-copy`/`xclip`, zéro fuite de secrets, encodages LF / UTF-8 BOM, autostart NixOS sans `/nix/store`).
+- **Esprit critique obligatoire** : ne jamais appliquer aveuglément une ancienne méthode si une technique plus solide, plus légère ou moins sujette aux bugs existe. Expliquer le changement dans la section du palier.
+
+### Protocole de travail en 3 prompts par gros palier
+
+Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
+
+1. **Prompt 1 — Utilisatrice : `go` (ou `go palier N`)**
+   - L'IA lit `ROADMAP_V05.md` et vérifie les dépendances du palier.
+   - L'IA fait le **MAXIMUM en autonomie** sur tout le palier : architecture, code complet, gestion d'erreurs, documentation locale, et **exécution de 100 % des tests autonomes** jusqu'à ce qu'ils soient verts.
+   - L'IA met à jour les cases `[x]` dans `ROADMAP_V05.md` et passe le statut du palier à `[~] Codé — en attente de réponses`.
+   - **L'IA stocke un maximum de questions courtes et rapides** (format QCM `A/B/C`, `Oui/Non`, ou choix numérotés très faciles à répondre en 30 secondes) dans le bloc **« Questions rapides à poser »** du palier ET les présente clairement dans sa réponse. Plus il y a de questions précises et rapides sur les comportements, libellés, seuils, ergonomie et cas limites, mieux l'IA comprend l'intention exacte.
+2. **Prompt 2 — Utilisatrice : réponses rapides aux questions**
+   - L'utilisatrice répond rapidement (ex. `1A, 2 oui, 3B, 4 non…`), peut ajouter/enlever des éléments ou donner des précisions.
+   - L'IA enregistre toutes les réponses dans le bloc **« Réponses & décisions d'affinage »** de `ROADMAP_V05.md` (et ajuste les autres paliers si une réponse les impacte). Si un détail critique reste ambigu, elle pose 1 ou 2 micro-questions complémentaires, sinon elle confirme que le plan d'affinage est prêt.
+3. **Prompt 3 — Utilisatrice : `go` (ou `go affinage`)**
+   - L'IA lance l'**affinement complet** de tout ce qui a été codé au palier grâce aux réponses reçues.
+   - L'IA relance **tous les tests autonomes** (unitaires, intégration, smoke GUI / Gradle, non-régression).
+   - L'IA marque le palier `[x] Validé & affiné` dans `ROADMAP_V05.md`, renseigne le **Journal des modifications**, et indique que le palier suivant est prêt pour le prochain `go`.
+
+*(Si l'utilisatrice souhaite combiner Prompt 2 + lancement immédiat de l'affinage en disant « voici mes réponses, go affinage », l'IA peut enchaîner directement les étapes 2 et 3.)*
+
+---
+
+## 2. Décisions déjà verrouillées & Périmètre global
+
+### Décisions actées par l'utilisatrice
+1. **Dépôt principal GitHub (`AlaarYo/Tuxthographe`)** : **public** (déjà basculé en public ; un audit complet de l'historique Git est prévu au Palier 0 pour être 100 % serein).
+2. **Centralisation des bugs/crashs des proches (sans compte GitHub)** :
+   - Dépôt privé dédié **`AlaarYo/Tuxthographe-reports` DÉJÀ CRÉÉ et configuré** (25 labels sémantiques IA, `ISSUE_SCHEMA.md` v2 jusqu'à 128 Ko ultra-riche pour attraper même les bugs imprévus, template d'Issue, et relais `worker/worker.js` Cloudflare Worker gratuit prêt à déployer).
+   - Secours hors-ligne obligatoire dans l'app : bouton *« Copier le rapport »* + export `.md`/`.json`.
+3. **IA locale Android** : **complète dès la v0.5.0** (Palier 0 Grammalecte QuickJS + Paliers 1–2 SLM téléchargeables à la demande, obligatoirement isolés dans `android:process=":llm"`, choix stockage Interne vs Carte SD, `WorkManager` + alerte 4G).
+4. **Distribution légère sur GitHub Releases** *(aucun gros modèle IA inclus dans les installeurs — téléchargement à la demande uniquement)* :
+   - **Windows** : Installateur `.exe` sans droits admin (`PyInstaller --onedir` + Inno Setup) **+** archive `.zip` portable.
+   - **Linux / NixOS** : `flake.nix` / `shell.nix` / `install_nixos.sh` **+** archive portable Linux.
+   - **Android** : APK Release signés avec keystore persistant (`Standard` + `Bulle`, < 35 Mo hors modèles).
+5. **Style humain & anti-détection IA** :
+   - **Socle automatique activé par défaut** (*Style naturel anti-tics IA* + post-nettoyage typographique), désactivable dans `Paramètres` **avec explication pédagogique claire dans l'interface**.
+   - **Batterie de tests sur corpus français** avant d'arbitrer/figer la **Voie A** (*Correction Chirurgicale* par patch JSON minimal en mode Rapide) et proposer la **Voie B** (*Empreinte de mon style* en 3–5 exemples Few-Shot) en option avancée, toutes deux expliquées simplement dans l'UI.
+6. **Paliers hors-ligne simplifiés (3 paliers nets + override manuel)** :
+   - **Palier 0 — Classique (Sans IA)** : **Grammalecte** (~15 Mo, Algoo v2.3+ Python sur PC / QuickJS sur Android), **signalé explicitement comme sans IA et moins avancé** (orthographe/grammaire uniquement).
+   - **Palier 1 — IA Locale Équilibrée** : SLM **1.7B–3B Q4** (`Qwen3 1.7B`, `SmolLM3 3B`, `Ministral 3B`, ~1,2–2,0 Go).
+   - **Palier 2 — IA Locale Puissante** : LLM **4B–8B Q4** (`Qwen3 4B`, `Gemma 3 4B`, jusqu'à 8B sur GPU, ~2,6–5,0 Go).
+   - *(Palier « mini LLM < 1,5B » volontairement supprimé car trop peu fiable en français.)*
+7. **Batterie simplifiée** : pas de bascule dynamique d'un gros LLM local vers un petit LLM local (cold start coûteux). Uniquement bascule optionnelle vers Cloud (si autorisé + avertissement) ou Grammalecte sous 20–25 % / mode économie OS — **jamais** si l'app est en liste noire Confidentialité.
+8. **Philosophie UX** : **Mode Simple par défaut** (utilisable par un proche non technique comme « ma mère ») + interrupteur **`Afficher les options avancées`** qui range tout le technique/bidouilleur (Ollama/LAN, prompts bruts, températures, Bulle/Menu sélection Android, Diagnostic).
+9. **Clavier Android** : le **deuxième clavier utilitaire (`TuxQuickImeService`)** est la méthode principale adorée par l'utilisatrice (2 gros boutons + `↩ Annuler` + `⌨ Clavier` + badge moteur dans un coin), mais Tuxthographe **ne doit JAMAIS être le clavier par défaut au démarrage**.
+
+### Ce qui est volontairement ÉCARTÉ pour la v0.5
+- ❌ **Pas de détecteur d'IA local PyTorch / Transformers** embarqué (trop lourd en RAM/disque sur Windows, NixOS et Android).
+- ❌ **Pas de double passe systématique** « réécrire puis ré-humaniser » (latence et coût API doublés).
+- ❌ **Pas d'injection de fautes artificielles ni de caractères invisibles / homoglyphes** (nuit à la crédibilité humaine et à la fiabilité grammaticale).
+- ❌ **Pas de fork d'un clavier AZERTY complet** (HeliBoard/FlorisBoard) : un `InputMethodService` utilitaire minimaliste est plus léger, plus stable et correspond exactement à l'usage voulu.
+- ❌ **Pas de gros modèles `.gguf` hébergés sur GitHub Releases** (limite stricte 2 GiB) → `models_manifest.json` sur GitHub + modèles sur Hugging Face Hub.
+- ❌ **Pas de compilation `llama-cpp-python` dans le venv** (fragile sous Python 3.14 / Windows) → sous-processus `llama-server` officiel isolé.
+- ❌ **Pas de SAF (`content://`) pour la carte SD Android** (empêche `mmap`) → `getExternalFilesDirs(null)` uniquement.
+
+### Configuration Antigravity recommandée (modèle & contexte)
+- **Modèle conseillé** : **`Orchestrator`** avec **`Gemini Neon (High)`** en Planner et **`Gemini Helium (High)`** en Executor (passer ponctuellement le Planner en `Gemini Carbon (High)` ou `Gemini Neon (Extra)` uniquement sur les paliers critiques : **Palier 1**, **Palier 6** et **Palier 7**).
+- **Hygiène de session** : **1 conversation dédiée par palier** (elle lit `ROADMAP_V05.md` au début et écrit dedans à la fin). Utiliser `/goal` pour l'autonomie complète sur un palier et `/compact` si une session s'allonge.
+
+---
+
+## 3. Tableau de bord global des 10 Paliers
+
+| Palier | Titre | Statut | Internet estimé* | Modèle conseillé |
+| :---: | :--- | :---: | :---: | :--- |
+| **0** | Base propre, Logo Tux Professeur, Audit GitHub & CI Release | `[~] Codé — en attente de réponses` | ~10–30 Mo | Helium (High) / Orchestrator |
+| **1** | Cœur Réseau Ultra-Rapide, Multi-Clés, Routage & Correctifs Traces PC | `[ ] À faire` | ~30–100 Mo | Orchestrator (Neon High) |
+| **2** | Style Humain Naturel & Anti-Détection IA (Socle + Tests + 2 Voies) | `[ ] À faire` | ~15–40 Mo | Orchestrator (Neon High) |
+| **3** | Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (PC) | `[ ] À faire` | ~60–150 Mo *(+1,2–2,5 Go si test réel GGUF)* | Orchestrator (Neon High) |
+| **4** | Auto-MAJ GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (PC) | `[ ] À faire` | ~30–80 Mo | Orchestrator (Neon High) |
+| **5** | Refonte UI Desktop Modulaire, Mode Simple/Avancé & Tutoriel 4 Étapes | `[ ] À faire` | ~10–30 Mo | Orchestrator (Neon High) |
+| **6** | Refonte Android : Clavier Anti-Reboot, Multi-Clés, QR, MAJ, Bug Report & Tuto | `[ ] À faire` | ~50–250 Mo | Orchestrator (Neon High / Carbon) |
+| **7** | IA Locale Android Complète (Grammalecte QuickJS, SD, `WorkManager`, `:llm`) | `[ ] À faire` | ~100–400 Mo *(+1,2 Go si test réel SLM)* | Orchestrator (Neon High / Carbon) |
+| **8** | Passe Finale UX, Tutoriel & « Test Yeux Neufs » (Desktop + Android) | `[ ] À faire` | ~10–30 Mo | Orchestrator (Neon High) |
+| **9** | Packaging Multi-OS Léger, Recette Finale & Publication v0.5.0 | `[ ] À faire` | ~50–200 Mo *(+0,5–2,5 Go si NixOS update)* | Orchestrator (Neon High) |
+
+*\*Estimations de bande passante internet en gardant les caches locaux `.venv`, `.gradle` et Android SDK intacts (hors téléchargement optionnel d'un modèle IA local 1,2–2,5 Go pour tests live).*
+
+---
+
+## 4. Détail complet par Palier (Listing, Techniques, Tests & Questions)
+
+---
+
+### PALIER 0 — Base propre, Logo Tux Professeur, Audit GitHub & CI Release
+- **Statut :** `[~] Codé — en attente de réponses`
+- **Branche cible :** `v0.5/p0-foundation-logo-ci`
+
+#### Ce qui est à faire
+- [x] **0.1** Vérifier et commiter proprement le travail local déjà présent sur le nouveau logo **Tux Professeur** (inspiration TuxGuitar kitsch/glossy, béret ajusté, stylo-plume symétrique, livre ouvert, pieds affinés, lisible en petit) : `tuxthographe/icon_art.py`, `assets/tux_professor.*`, `android/app/src/main/res/drawable/ic_tux_professor.xml`, mipmaps Android et `android/version.properties`.
+- [x] **0.2** **Audit sécurité complet du dépôt et de l'historique Git** (`AlaarYo/Tuxthographe` étant public) : vérifier l'absence totale de clés API, tokens, chemins privés gênants, fichiers `config.json`, `history.json`, `test_reports/` ou données personnelles dans tous les commits. *(Résultat : 0 vraie clé/token, 0 fichier privé ; seules des clés fictives de tests unitaires et l'e-mail auteur Git dans les métadonnées de commits. `.gitignore` durci avec `*.keystore`, `*.jks`, `android/keystore.properties`.)*
+- [x] **0.3** **Keystore Release Android persistant en CI** : mettre à jour `.github/workflows/android-apk.yml` et `android/app/build.gradle.kts` pour signer les builds Release (`assembleStandardRelease` & `assembleBulleRelease`) avec un keystore fixe stocké en secrets GitHub Actions (plus jamais de `debug.keystore` éphémère qui empêche les proches de mettre à jour sans désinstaller !), avec fallback propre en build local (`keystore.properties` gitignoré ou `debug`). *(Supporte `ANDROID_KEYSTORE_BASE64` et `ANDROID_KEYSTORE_B64`, vérif `apksigner`, `SHA256SUMS.txt` et tags `v*`.)*
+- [x] **0.4** Créer la structure d'accueil de la v0.5 (dossiers/tests `tests/test_v05.py` prêts) sans casser aucun des 86 tests existants.
+
+#### Techniques sûres vs Pièges évités
+- **Piège évité :** Un APK signé avec un `debug.keystore` éphémère de GitHub Actions force les proches à désinstaller l'app à chaque mise à jour (perte de leurs clés et réglages). → **Solution :** Keystore Release unique + guide clair pour stocker les 4 secrets GitHub (`ANDROID_KEYSTORE_B64` / `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`).
+- **Note build hors ligne Android :** `lintVitalAnalyzeStandardRelease` requiert `com.android.tools.lint:lint-gradle:31.9.1` absent du cache `--offline` local ; en mode hors ligne strict, passer `-x lintVitalStandardRelease -x lintVitalBulleRelease -x lintVitalAnalyzeStandardRelease -x lintVitalAnalyzeBulleRelease -x lintVitalReportStandardRelease -x lintVitalReportBulleRelease`.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [x] `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` (**93/93 OK** : 86 existants + 7 nouveaux `test_v05.py`, + CLI `main.py --version` & `--diagnose` OK).
+- [x] Validation XML de `assets/tux_professor.svg` et `ic_tux_professor.xml` + vérification dimensions/transparence PNG/ICO et 10 mipmaps Android RGBA.
+- [x] Scan automatisé de l'historique Git (patterns `AIza`, `sk-ant-`, `sk-`, `gsk_`, `ghp_`, `github_pat_`, chemins perso, fichiers interdits).
+- [x] Build & tests Android hors ligne avec JDK 21 (`testStandardDebugUnitTest`, `testBulleDebugUnitTest`, `assembleStandardRelease`, `assembleBulleRelease` sans `lintVital` non caché : **BUILD SUCCESSFUL**).
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q0.1** — Le rendu actuel du logo Tux Professeur (béret, stylo symétrique, pieds affinés) te convient-il définitivement pour la v0.5, ou veux-tu encore une petite retouche ? (`A: Validé tel quel` / `B: Petite retouche à préciser`)
+- **Q0.2** — Pour le keystore Android Release : préfères-tu que je génère la commande locale pour créer ton keystore et te guide en 3 lignes pour le mettre dans les Secrets GitHub Actions ? (`Oui` / `Non, j'ai déjà un keystore`)
+- **Q0.3** — Souhaites-tu incrémenter la version dès maintenant en `0.5.0-dev` pendant tout le chantier, ou garder `0.4.0` jusqu'au Palier 9 ? (`A: 0.5.0-dev` / `B: Garder 0.4.0 jusqu'au Palier 9`)
+- **Q0.4** — L'audit Git a confirmé **0 secret et 0 fichier privé** dans l'historique ; seule ton adresse e-mail apparaît dans les métadonnées d'auteur des commits Git (normal sur GitHub). Veux-tu garder ça tel quel ou utiliser ton e-mail `@users.noreply.github.com` pour les prochains commits ? (`A: Garder tel quel` / `B: Passer en noreply pour les prochains commits`)
+- **Q0.5** — Veux-tu que la CI Android se lance aussi automatiquement sur les branches `v0.5/*` (pratique pour vérifier en CI avant fusion) ou uniquement sur `main` et les tags ? (`A: Oui, aussi sur v0.5/*` / `B: Uniquement main et tags`)
+- **Q0.6** — Quand le Palier 0 sera affiné au Prompt 3, veux-tu qu'on fusionne et pousse directement sur `main` à la fin de chaque palier, ou qu'on garde une branche d'intégration `v0.5` jusqu'à la fin ? (`A: Branche d'intégration v0.5` / `B: Fusion sur main à chaque palier`)
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+### PALIER 1 — Cœur Réseau Ultra-Rapide, Pool Multi-Clés, Routage & Correctifs Traces PC
+- **Statut :** `[ ] À faire`
+- **Branche cible :** `v0.5/p1-core-routing-latency`
+
+#### Ce qui est à faire
+- [ ] **1.1** **Découpage modulaire du cœur Desktop** (`tuxthographe/core/` et `tuxthographe/engines/`), tout en gardant des ré-exports/façades rétrocompatibles pour `controller.py`, `TuxthographeController(gemini_engine=..., ops_module=...)` et tous les tests v0.3/v0.4.
+- [ ] **1.2** **Transport HTTP/2 unifié ultra-rapide (`http_transport.py`)** :
+  - Utiliser `httpx` avec pool keep-alive persistant + pré-chauffe TLS asynchrone au démarrage.
+  - **Streaming SSE + timeout sur le premier token (TTFT = 4–5 s)** et **0 retry caché** (abandon de l'appel bloquant du SDK `google-genai` qui faisait grimper les `503`/`504` à 22–65 s !).
+  - Si un serveur sature (`503`/`504` ou 0 octet reçu en 4–5 s) → bascule **quasi instantanée** (< 500 ms sur `503`), alors qu'un texte long qui streame normalement va jusqu'au bout sans couper.
+- [ ] **1.3** **Pool multi-clés API (`key_pool.py`)** :
+  - Support d'une **liste ordonnée de plusieurs clés par fournisseur** (chiffrées DPAPI Windows / Keyring ou `0600` Linux), 100 % rétrocompatible avec `AppConfig.api_key` ↔ `provider_api_keys["gemini"]`.
+  - Migration transparente des configs `v0.4`.
+  - **Rotation automatique sur quota (`429` / `resource_exhausted` / `insufficient_quota`)** : distinction entre cooldown court (~60 s pour limite/minute RPM) et cooldown long (limite journalière `PerDay`), passage immédiat à la clé suivante, puis au modèle de secours, puis au fournisseur de secours (ou moteur local).
+- [ ] **1.4** **Moteur de routage hybride unifié (`routing.py`) & Liste noire Confidentialité** :
+  - Ordre de priorité inviolable : **Liste noire Confidentialité** > Politique utilisateur (*Automatique / Privé strict / Local prioritaire / Cloud prioritaire*) > État réseau > Batterie > Cascade (Clés → Modèles → Fournisseurs → Repli).
+  - **Liste noire « Hors-ligne strict »** (apps + mots-clés de titres de fenêtres, pré-remplie modifiable : `keepassxc`, `bitwarden`, `1password`, `signal`, `impots.gouv`, `ameli`, `banque`, `doctolib`, etc.) : **0 requête réseau garantie** ; si aucun moteur local dispo, blocage propre avec message clair.
+  - Enregistrement des métriques détaillées par tentative (modèle, index clé, HTTP, TTFT, latence) pour le schéma bug report v2.
+- [ ] **1.5** **Catalogue d'erreurs clair (`error_catalog.py`)** :
+  - Codes stables (`TUX-API-401`, `TUX-API-429`, `TUX-API-503`, `TUX-NET-OFF`, `TUX-PRIV-BLOCK`, `TUX-OS-ADMIN`, `TUX-UIA-BLOCK`, `TUX-LOC-OOM`, etc.) traduits en français simple sans jargon + 1 à 2 actions directes recommandées.
+- [ ] **1.6** **Correctifs directs issus de tes traces réelles PC (`tuxthographe_rapport_test_windows_gemini.md`)** :
+  - Ajouter `messagerie`, `webmail`, `courriel`, `roundcube`, `zimbra`, `sogo` au profil `Mail / Pro` (Retour #3).
+  - **Fix chirurgical UIA `uia_type_50033`** sur `Discord.exe` et `Antigravity.exe` : n'autoriser le repli `Pane (50033)` que si l'app correspond à un profil `chat` / `ai_prompt` ou une liste d'apps Electron connues, protégé par `zero_selection_max_chars` / `zero_selection_max_lines` + désélection immédiate (`VK_RIGHT`) en cas d'anomalie.
+  - Compacter les prompts système (moins de tokens envoyés = latence réduite) et sécuriser les textes très longs (streaming SSE en priorité ; chunking par paragraphes entiers `\n\n` uniquement en ultime secours sur la *correction rapide* > 6 000 caractères).
+
+#### Techniques sûres vs Pièges évités
+- **Piège évité #1 (Latence 65 s) :** Garder le SDK `google-genai` avec ses retries `tenacity` cachés. → **Meilleure technique :** `httpx` HTTP/2 + SSE + timeout TTFT 4–5 s.
+- **Piège évité #2 (Chunking systématique) :** Couper les textes longs en morceaux pour la reformulation casse les pronoms, les accords et le fil logique. → **Meilleure technique :** Streaming SSE (pas de coupure) + chunking uniquement en dernier recours sur la correction rapide très longue (> 6 000 car.) par paragraphes complets.
+- **Piège évité #3 (UIA `50033` global) :** Autoriser `Pane (50033)` partout déclencherait `Ctrl+A` sur l'explorateur Windows ou une page web entière. → **Meilleure technique :** Règle chirurgicale par profil `chat`/`ai_prompt` + garde-fous taille.
+- **Règle Claude (`AGENTS.md`) :** Ne jamais envoyer `temperature` quand `Adaptive Thinking` est actif et garantir `max_tokens >= 4096`.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [ ] Serveur HTTP mock local simulant :
+  - `503` immédiat → bascule en **< 500 ms** (vs 22–65 s avant).
+  - Serveur lent muet (0 octet) → coupure TTFT ~4–5 s + bascule réussie.
+  - Streaming SSE normal d'un texte long → complété sans timeout abusif.
+  - Clé #1 `429 RPM` vs `429 PerDay` → bascule immédiate Clé #2 + mémorisation du bon cooldown ; épuisement total Gemini → bascule fournisseur de secours.
+  - App en **liste noire** → compteur d'appels réseau sortants strictement égal à `0`.
+- [ ] Non-régression UIA `50033` : autorisé sur `Discord.exe` / `Antigravity.exe`, **toujours refusé** sur `explorer.exe` / navigateur hors profil autorisé.
+- [ ] Tests DPAPI round-trip sur listes multi-clés + migration transparente d'un `config.json` v0.4.
+- [ ] Suite complète `test_core.py`, `test_v03.py`, `test_v04.py` + nouveaux tests `test_v05.py` : 100 % verts.
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q1.1** — Délai maximum avant bascule sur le modèle/fournisseur de secours si le serveur principal ne répond pas (TTFT) : `A: 4 secondes (très réactif, recommandé)` / `B: 6 secondes` / `C: 8 secondes` ?
+- **Q1.2** — Si toutes tes clés Gemini sont saturées, veux-tu que Tuxthographe bascule automatiquement vers un autre fournisseur configuré (ex. Claude ou OpenAI) par défaut ? (`A: Oui par défaut` / `B: Oui seulement si activé dans Réglages`)
+- **Q1.3** — Pour la liste noire Confidentialité pré-remplie : veux-tu inclure aussi les sites de santé (`doctolib`, `ameli`), impôts (`impots.gouv`), banques (`banque`, `credit`, `bnp`, `boursorama`…) et gestionnaires de mots de passe (`keepass`, `bitwarden`, `1password`) dès le départ ? (`A: Oui, toute la liste` / `B: Seulement mots de passe & banques` / `C: Vide par défaut, l'utilisateur remplit`)
+- **Q1.4** — Si une app est en liste noire et qu'aucun moteur hors-ligne n'est encore installé : veux-tu proposer un bouton direct *« Installer la correction hors-ligne (15 Mo) »* dans la notification/fenêtre d'alerte ? (`Oui` / `Non, juste bloquer`)
+- *(L'IA ajoutera ici d'autres questions précises découvertes pendant le codage du Palier 1.)*
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+### PALIER 2 — Style Humain Naturel & Anti-Détection IA (Socle + Batterie de Tests + 2 Voies)
+- **Statut :** `[ ] À faire`
+- **Branche cible :** `v0.5/p2-natural-style-antislop`
+
+#### Ce qui est à faire
+- [ ] **2.1** **Socle automatique par défaut : « Style naturel (éviter les tournures IA) »** *(0 ms de latence, 0 token en plus, compatible 100 % fournisseurs & Android)* :
+  - Option `natural_style_enabled: bool = True` dans `AppConfig` (désactivable dans `Paramètres` pour retrouver le style soutenu/classique).
+  - Refonte de `DEFAULT_REFORMULATE_PROMPT` et des profils (`default`, `mail_pro`, `forum`) : remplacer *« sublime / enrichis »* (qui fabriquait le style administratif/ChatGPT du Retour #3) par des consignes positives de sobriété directe, conservation du rythme naturel des phrases (*burstiness* / alternance phrases courtes et longues), évitement des clichés IA français (*« il convient de… », « il est essentiel… », « en somme », « en outre », « de surcroît », « dans le paysage de… », « crucial », « incontournable »*, règle de trois systématique).
+- [ ] **2.2** **Post-nettoyage typographique déterministe (`llm_common.py`)** :
+  - Supprimer automatiquement les tics typographiques ajoutés par les LLMs (`—` tiret cadratin, mise en forme `**gras**` ou listes symétriques non demandées) **uniquement lorsqu'ils étaient absents du texte d'origine**.
+  - Conservation stricte de la ponctuation et de la structure d'origine quand c'est pertinent.
+- [ ] **2.3** **Batterie de tests automatisée sur corpus français (`tests/benchmark_natural_style.py`)** :
+  - Corpus varié (messages courts chat/Discord, mails pro moyens, paragraphes longs avec vraies fautes d'orthographe/accords).
+  - Mesures objectives automatisées (0 modèle PyTorch lourd, 100 % algorithmique léger < 5 ms) :
+    - % de texte modifié (distance d'édition),
+    - variance de longueur des phrases (*burstiness* avant/après),
+    - compteur de clichés/tics IA français détectés,
+    - absence de régression grammaticale,
+    - fiabilité réelle du **Patch JSON minimal** sur les modèles rapides (`flash-lite`, `haiku`, locaux).
+- [ ] **2.4** **Voie A — « Correction Chirurgicale » (Patch minimal JSON) pour le mode Rapide** :
+  - Sur textes moyens/longs (> ~200 caractères), demander au LLM uniquement les micro-corrections locales (`[{"find": "...", "replace": "..."}]`), appliquées déterministement en Python sur le texte exact de l'utilisateur.
+  - **Repli 100 % transparent** vers le mode texte complet si le JSON est invalide, ambigu ou incomplet.
+  - Activée par défaut en Correction Rapide **si validée par la batterie de tests**, sinon réglable proprement en option.
+- [ ] **2.5** **Voie B — « Empreinte de mon style » (*Few-Shot* personnel 3–5 exemples)** :
+  - Champ de configuration (global ou par profil) stockant 3 à 5 courts exemples réels écrits par l'utilisateur (avec helper pour importer en 1 clic un texte original depuis `Historique`).
+  - Injection propre en *Few-Shot* lors de la reformulation en distinguant *« imiter le ton/rythme/vocabulaire, tout en gardant une grammaire irréprochable »*.
+- [ ] **2.6** **Textes pédagogiques prêts pour l'UI** :
+  - Rédiger des descriptions courtes, claires et sans jargon (dans un module de chaînes partagées/config) pour expliquer à l'utilisateur dans `Paramètres` / `Modes & Prompts` : à quoi sert *Style naturel*, ce qui change si on le décoche, la différence entre *Correction chirurgicale* (ne touche qu'aux fautes) et *Empreinte de mon style* (reformule avec ses propres mots).
+
+#### Techniques sûres vs Pièges évités
+- **Technique sûre :** Socle anti-tics + post-nettoyage typographique (0 coût, 0 latence, 100 % réversible).
+- **Piège évité :** Activer le Patch JSON aveuglément sans vérifier les cas d'occurrences multiples (`find` qui apparaît 2 fois dans le texte) ou les échecs des petits modèles. → **Meilleure technique :** Application sécurisée avec contexte/index + validation stricte + repli silencieux vers la sortie texte classique.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [ ] Tests unitaires post-nettoyage typographique (vérifie que `—` et `**gras**` sont retirés si absents de l'original, mais **conservés** si l'utilisateur en avait mis volontairement !).
+- [ ] Tests unitaires Patch JSON : patch valide, occurrences multiples, JSON tronqué/invalide → repli transparent, zéro corruption de texte, zéro fuite de balises JSON.
+- [ ] Tests unitaires *Few-Shot* Empreinte : 0 exemple, 3 exemples, > 5 exemples (plafond respecté pour éviter le sur-copiage), sanitisation.
+- [ ] Exécution de la batterie de tests corpus français (mode hors-ligne algorithmique + rapport lisible des métriques *burstiness* / tics / distance).
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q2.1** — Pour le profil `Mail / Pro`, préfères-tu que le ton par défaut soit : `A: Naturel et professionnel (direct, humain, poli)` ou `B: Soutenu / classique (formules plus formelles)` ?
+- **Q2.2** — Si un utilisateur avait déjà personnalisé son prompt de reformulation en v0.4, on conserve son prompt intact sans l'écraser ? (`A: Oui, ne jamais écraser un prompt perso` / `B: Proposer un bouton "Appliquer le nouveau prompt naturel"`)
+- **Q2.3** — Pour la Voie B (*Empreinte de mon style*), veux-tu qu'elle soit : `A: Globale (3–5 exemples pour tout Tuxthographe)` / `B: Par profil (ex. un style Chat + un style Mail Pro)` ?
+- **Q2.4** — Veux-tu afficher un petit indicateur discret « Style préservé / % modifié » dans la **Zone d'essai** (en Mode Avancé uniquement ou aussi en Mode Simple) ? (`A: Mode Avancé seulement` / `B: Partout dans la Zone d'essai` / `C: Non, inutile`)
+- *(L'IA ajoutera ici les résultats chiffrés de la batterie de tests + d'autres questions rapides.)*
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+### PALIER 3 — Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (Desktop)
+- **Statut :** `[ ] À faire`
+- **Branche cible :** `v0.5/p3-local-ai-desktop`
+
+#### Ce qui est à faire
+- [ ] **3.1** **Sonde matériel (`hardware_probe.py`)** :
+  - Détection RAM totale **et libre**, cœurs CPU physiques, AVX2, GPU/VRAM (NVIDIA/AMD/Intel/Apple), état batterie (% + secteur + mode économie OS), espace disque libre.
+  - Recommandation automatique sur **3 paliers nets** + résumé lisible en français simple (*« PC détecté : 8 Go RAM… → IA locale équilibrée recommandée »*) + override manuel.
+- [ ] **3.2** **Sonde réseau (`network_probe.py`)** :
+  - Détection hors-ligne + **connexions 4G / limitées / forfaits payants** :
+    - Windows 11 : WinRT/COM `NetworkInformation` / `ConnectionCost` (`Fixed`, `Variable`, `OverDataLimit`, `ApproachingDataLimit`, `Roaming`).
+    - Linux / NixOS : D-Bus `org.freedesktop.NetworkManager` (`Metered` `1` ou `4`, fallback `nmcli`).
+- [ ] **3.3** **Palier 0 hors-ligne sans IA — Grammalecte (`grammalecte_engine.py`)** :
+  - Intégration propre de **Grammalecte** (Algoo v2.3+ / `pygrammalecte` vérifié sous Python 3.14).
+  - Correction orthographe/grammaire/typographie instantanée (< 100 ms), 100 % hors-ligne.
+  - Marquage explicite `engine_kind="classic_no_ai"` pour afficher clairement à l'utilisateur que c'est une **correction classique sans IA (moins avancée, sans reformulation)**.
+- [ ] **3.4** **Gestionnaire IA locale 1-clic (`local_runtime.py`) & Manifeste (`models_manifest.json`)** :
+  - Manifeste versionné `models_manifest.json` (paliers `classique`, `equilibre`, `puissant`, URLs Hugging Face, tailles exactes, empreintes SHA-256, prérequis RAM/AVX2, licences).
+  - Téléchargeur résilient 100 % intégré : streaming HTTP, fichier `.part`, reprise sur coupure `Range`, vérification **SHA-256** obligatoire, Pause / Reprendre / Annuler, vitesse Mo/s & temps restant, vérification espace libre (`shutil.disk_usage`), **blocage avec avertissement explicite si connexion 4G/limitée/payante**.
+  - **Choix du dossier de stockage** (défaut `%LOCALAPPDATA%\Tuxthographe\models` / `~/.local/share/tuxthographe/models` ou dossier libre / autre disque / carte SD) + bouton **« Déplacer les modèles »** + **« Supprimer les modèles »**.
+  - Pilotage en sous-processus isolé du binaire officiel **`llama-server`** : écoute stricte `127.0.0.1:<port_aléatoire>`, token Bearer aléatoire par session, **`--spec-type ngram-mod`** (Prompt Lookup Decoding ×2–×5 gratuit), cache prompt système, `-c 2048`, threads = cœurs physiques, `no_think` en correction rapide, **déchargement auto après inactivité (*idle unload*)**, zéro processus zombie à la fermeture.
+  - Timeouts adaptatifs dans le client OpenAI-compat pour les démarrages à froid sur vieux CPU + toast *« Démarrage du moteur local… (3–5 s) »*.
+- [ ] **3.5** **Gestion batterie simplifiée** :
+  - Option désactivable : sous 20–25 % non branché (ou mode économie OS), bascule vers Cloud (avec avertissement, **interdite sur liste noire**) ou vers Grammalecte. Jamais de jonglage entre deux gros LLM locaux.
+
+#### Techniques sûres vs Pièges évités
+- **Piège évité #1 :** Compiler `llama-cpp-python` dans le venv (casse sous Python 3.14 / Windows sans Visual Studio). → **Meilleure technique :** Binaire précompilé officiel `llama-server` isolé en sous-processus.
+- **Piège évité #2 :** Héberger les `.gguf` sur GitHub Releases (plafond 2 GiB). → **Meilleure technique :** `models_manifest.json` sur GitHub + fichiers `.gguf` sur Hugging Face Hub.
+- **Piège évité #3 :** Ne pas tuer `llama-server` à la fermeture ou le laisser écouter sur `0.0.0.0`. → **Meilleure technique :** `127.0.0.1` + Bearer token éphémère + `atexit` + watchdog parent PID.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [ ] Matrice de tests `hardware_probe` (PC 4 Go, PC 8 Go CPU, PC 16 Go GPU, batterie 15 % vs secteur).
+- [ ] Tests `network_probe` (mocks WinRT/COM + D-Bus Linux + test réel lecture état réseau sur le PC sans téléchargement).
+- [ ] Test **Grammalecte réel** sur 15 phrases françaises avec fautes d'orthographe/accords + vérification `engine_kind="classic_no_ai"`.
+- [ ] Tests téléchargeur sur serveur HTTP mock local : coupure à 50 % + reprise `Range`, rejet SHA-256 corrompu, refus espace disque insuffisant, alerte connexion limitée, déplacement de dossier.
+- [ ] Tests cycle de vie `local_runtime` (mock serveur OpenAI sur port libre + authentification Bearer + arrêt auto après timeout *idle* + zéro processus zombie).
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q3.1** — Délai d'inactivité avant de décharger automatiquement le modèle local de la RAM (*idle unload*) : `A: 3 minutes` / `B: 5 minutes (recommandé)` / `C: 10 minutes` ?
+- **Q3.2** — Seuil de batterie déclenchant le mode économie (bascule hors LLM local) : `A: 20 % (recommandé)` / `B: 25 %` / `C: Uniquement quand le mode économie de Windows/Linux est activé` ?
+- **Q3.3** — Pour le Palier 1 (*IA Locale Équilibrée*), veux-tu proposer **1 seul modèle recommandé par défaut** (plus simple pour les proches, ex. `Qwen3 1.7B` ~1,2 Go) avec les autres (`SmolLM3 3B`, `Ministral 3B`) en Mode Avancé ? (`A: Oui, 1 seul modèle simple par palier` / `B: Afficher 2–3 choix dès le Mode Simple`)
+- **Q3.4** — Veux-tu que le Palier 0 (*Grammalecte ~15 Mo*) puisse être pré-installé automatiquement ou toujours sur clic explicite de l'utilisateur ? (`A: Sur clic explicite dans le tuto/réglages` / `B: Coché par défaut dans le tuto`)
+- *(L'IA ajoutera ici d'autres questions rapides.)*
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+### PALIER 4 — Auto-Mise à Jour GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (Desktop)
+- **Statut :** `[ ] À faire`
+- **Branche cible :** `v0.5/p4-updater-crash-qr-help`
+
+#### Ce qui est à faire
+- [ ] **4.1** **Refonte `updater.py` (Vérification silencieuse au démarrage)** :
+  - Parseur **SemVer** strict (plus de risque de downgrade).
+  - Appel asynchrone différé (~5 s après ouverture), timeout court (4 s), max 1× / 12 h avec cache `ETag`, **100 % silencieux hors-ligne ou erreur réseau**.
+  - Respect de `ignored_update_version`, vérification **SHA-256** avant installation, respect alerte connexion 4G/limitée.
+  - Proposition toujours optionnelle : `Mettre à jour` / `Plus tard` / `Ignorer cette version`.
+- [ ] **4.2** **Crash Guard global (`crash_guard.py`) & Envoi bugs schéma v2** :
+  - Hooks globaux : `sys.excepthook`, `threading.excepthook`, `Tk.report_callback_exception`.
+  - Écriture atomique de `last_crash.json` **100 % sanitisé** conforme au schéma v2 de `AlaarYo/Tuxthographe-reports` (`128 Ko`, `system`, `network`, `config_snapshot`, `incident`, `routing`, `timings_ms`, `breadcrumbs` des derniers événements internes, `stacktrace`, `log_tail` jusqu'à 50 lignes — **zéro texte personnel ni clé API par défaut**).
+  - Client d'envoi vers le Cloudflare Worker avec aperçu lisible avant envoi + secours hors-ligne (*« Copier le rapport »*, export `.md`/`.json`, lien GitHub Issues).
+- [ ] **4.3** **Déploiement & branchement réel du Cloudflare Worker (`AlaarYo/Tuxthographe-reports`)** :
+  - Guider l'utilisatrice en 3 étapes (ou exécuter avec elle) : création du **Fine-grained Token GitHub** limité **uniquement** à `AlaarYo/Tuxthographe-reports` (`Issues: Read and write`), `npx wrangler secret put GITHUB_TOKEN`, `npx wrangler deploy`.
+  - Test réel de bout en bout : `GET /health` + `POST /report` (vérification création Issue + labels auto + fermeture de l'Issue de test).
+  - Branchement de l'URL `/report` dans la configuration par défaut Desktop (et préparée pour Android au Palier 6).
+- [ ] **4.4** **Transfert QR chiffré (`qr_transfer.py`)** :
+  - **QR Code compact « Clés API »** (marche même sans Wi-Fi commun) : JSON minifié des clés seules (~200–450 octets) compressé `zlib`, chiffré **AES-256-GCM** avec **PIN 6 chiffres + PBKDF2-HMAC-SHA256 (300 000 itérations)** → QR léger (< 600 octets) scannable instantanément sur n'importe quel téléphone.
+  - Génération d'image QR prête pour l'UI + vecteur de test interopérable partagé avec Kotlin (Android Palier 6).
+  - Option **Synchronisation complète Wi-Fi local** (URL LAN + jeton 128-bit éphémère expirant en 2 min, usage unique) pour transférer clés + profils + dictionnaire.
+- [ ] **4.5** **Bouton « Aide (mon IA) » & Documentation IA (`docs/AIDE_IA.md`)** :
+  - Rédiger `docs/AIDE_IA.md` (`llms.txt`) ultra-propre et court sur le dépôt (carte des écrans, paliers matériels, erreurs `TUX-*`, solutions étape par étape, consigne *« parle en français simple sans jargon »*).
+  - Générateur de prompt d'aide contextuel « Ceinture + Bretelles » : embarque le micro-diagnostic sanitisé (OS, RAM, écran actuel, dernier code `TUX-*` — **jamais** de texte rédigé, clé API, nom d'utilisateur ou liste noire), copie auto dans le presse-papier, ouvre directement ChatGPT/Perplexity (`?q=`) ou guide la copie pour Gemini/Claude/autre IA + aperçu pliable.
+
+#### Techniques sûres vs Pièges évités
+- **Piège évité #1 (QR illisible + PIN faible) :** Mettre toutes les clés + prompts + profils dans un seul QR avec PIN 4 chiffres (QR version 38 illisible, bruteforce facile). → **Meilleure technique :** QR compact clés seules + AES-256-GCM + PIN 6 chiffres + PBKDF2 300k itérations ; synchro complète par LAN éphémère.
+- **Piège évité #2 (`mailto:` / GitHub Issues direct pour les proches) :** Les proches n'ont pas de compte GitHub et `mailto:` tronque/échoue. → **Meilleure technique :** Cloudflare Worker sans compte vers `AlaarYo/Tuxthographe-reports` + copier-coller secours.
+- **Piège évité #3 (Deep-links IA cassés) :** Gemini/Claude web ignorent souvent `?q=`. → **Meilleure technique :** Toujours copier dans le presse-papier + pré-remplir ChatGPT/Perplexity + dialogue ultra-clair *« Collé dans le presse-papier, faites Coller + Envoyer »* pour Gemini/Claude.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [ ] Tests SemVer exhaustifs (`0.4.0 < 0.5.0`, `0.5.0-beta.1 < 0.5.0`, zéro downgrade, `ignored_update_version`, `304 Not Modified`, silencieux hors-ligne, rejet SHA-256 invalide).
+- [ ] Tests crypto QR : round-trip complet, mauvais PIN rejeté, payload altéré rejeté (tag GCM), taille < 600 octets pour 5 clés, **zéro secret en clair**, export d'un vecteur de test JSON pour valider la compatibilité Kotlin au Palier 6.
+- [ ] Tests Crash Guard : exception artificielle contenant de fausses clés `AIza...` et `sk-ant-...` + chemin utilisateur → vérification 100 % sanitisé dans `last_crash.json` et le payload Worker.
+- [ ] Tests envoi bug report (mock HTTP succès / timeout / 500 / hors-ligne + test réel Worker une fois déployé).
+- [ ] Tests générateur d'aide IA : vérification absence de secrets, texte rédigé, liste noire et nom d'utilisateur.
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q4.1** — Lors d'un rapport de bug envoyé par un proche, veux-tu proposer un champ facultatif *« Votre prénom ou moyen de vous recontacter (optionnel) »* pour savoir quel proche a eu le bug ? (`A: Oui, optionnel et clairement indiqué` / `B: Non, 100 % anonyme`)
+- **Q4.2** — Pour le bouton **« Aide (mon IA) »**, quelle IA veux-tu afficher en premier choix par défaut dans la petite fenêtre ? (`A: ChatGPT (pré-rempli auto)` / `B: Laisser 4 boutons égaux : ChatGPT, Gemini, Claude, Copier pour une autre IA`)
+- **Q4.3** — Pour la vérification des mises à jour au démarrage : fréquence maximale ? (`A: 1 fois toutes les 12 h (recommandé)` / `B: 1 fois par jour` / `C: À chaque ouverture`)
+- **Q4.4** — As-tu déjà un compte Cloudflare prêt pour déployer le Worker (gratuit, ~2 minutes) ? (`Oui` / `Pas encore, guide-moi`)
+- *(L'IA ajoutera ici d'autres questions rapides.)*
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+### PALIER 5 — Refonte Complète de l'UI Desktop (Modulaire, Mode Simple/Avancé & Tutoriel 4 Étapes)
+- **Statut :** `[ ] À faire`
+- **Branche cible :** `v0.5/p5-desktop-ui-wizard`
+
+#### Ce qui est à faire
+- [ ] **5.1** **Éclatement complet du monolithe `ui.py` (2 704 lignes) en package `tuxthographe/ui/`** :
+  - `app.py` (shell principal, barre latérale, badge moteur permanent, vérif MAJ non bloquante).
+  - `wizard.py` (Tutoriel interactif 4 étapes).
+  - `views/` (`home.py`, `engines_keys.py`, `local_ai.py`, `history.py`, `settings.py`, `modes_advanced.py`, `contexts_advanced.py`, `diagnostics.py`).
+  - `modals.py` (Erreur riche `TUX-*`, Crash report au redémarrage, Transfert QR + PIN, Aide IA, Mise à jour disponible).
+  - Conservation du helper `_apply_window_icon` (`win.after(250, ...)`) pour Windows CustomTkinter.
+- [ ] **5.2** **Mode Simple par défaut (4 vues propres, zéro jargon) vs `Afficher les options avancées`** :
+  - **1. Accueil** : badge d'état moteur permanent (`✓ Prêt · Cloud Gemini`, `Local · Qwen3`, `Classique · Grammalecte`, `Hors-ligne`), 2 cartes raccourcis avec touches visuelles FR (`Ctrl` + `Maj` + `Espace` / `Ctrl` + `Alt` + `Espace`), Zone d'essai simplifiée (`Corriger`, `Reformuler`, `Voir les changements / Texte final`, `Copier`, `Annuler le dernier`), bouton `Transférer vers mon téléphone (QR)`, lien `Revoir le tutoriel`.
+  - **2. Moteur & Clés** : choix simple (*Automatique / En ligne / Hors-ligne*), gestionnaire multi-clés (+ guide 1-clic Google AI Studio/Anthropic + collage intelligent auto-détectant `AIza…`, `sk-ant-…`, `gsk_…`, `sk-…` + QR Code), panneau Hors-ligne (palier recommandé, choix dossier stockage + espace libre, téléchargement intégré avec barre de progression/Pause/Annuler + alerte 4G/limitée + notif système).
+  - **3. Historique** : recherche, filtre (`Tout` / `Corrections` / `Reformulations`), diff lisible sans jetons techniques, `Copier l'original` / `Copier le corrigé` (+ bouton 1-clic *« Ajouter à mon empreinte de style »* si activé).
+  - **4. Réglages** : Confort & Accessibilité (4 thèmes WCAG, taille 90–130 %, sons discrets, durée bulles), **Style naturel anti-tics IA** avec explication pédagogique claire (+ Voie A/B), Mots intouchables, Liste noire Confidentialité (*« Applications toujours hors-ligne »*), Démarrage auto, Mises à jour (1 bouton), **Aide (mon IA)**, **Signaler un bug**, et interrupteur **`Afficher les options avancées`** (révélant LLM externe/Ollama/LAN, prompts bruts, températures, profils/regex, Zéro Sélection, Diagnostic & traces).
+- [ ] **5.3** **Tutoriel interactif 4 étapes au premier lancement** :
+  - Barre d'étape (`1 / 4`), bouton `Précédent`, lien discret `Passer pour l'instant`, bouton accessibilité **`A+` / Contraste élevé** dès l'écran 1, bouton **`Aide (mon IA)`** sur les étapes sensibles, relançable à tout moment.
+  - **Étape 1** : Bienvenue + choix *IA en ligne (recommandé)* vs *Hors-ligne sans compte* (résultat sonde matériel en français simple).
+  - **Étape 2** : Clé API (bouton `1. Ouvrir Google AI Studio` + `2. Coller ma clé` avec auto-détection + test + **sauvegarde immédiate** `✓ Clé validée !`) OU Modèle hors-ligne (choix stockage + alerte 4G + téléchargement intégré non bloquant).
+  - **Étape 3** : Découverte des 2 raccourcis clavier en touches visuelles FR (modifiables sur place + assistant Wayland si Linux) + case démarrage auto.
+  - **Étape 4** : Essai en vrai sur une phrase pré-remplie (`Ctrl+Maj+Espace` en direct) + encart repère barre des tâches + bouton `Commencer` + raccourci `Configurer aussi mon téléphone (QR)`.
+- [ ] **5.4** **Corrections UX critiques identifiées à l'audit** :
+  - **Sauvegarde automatique immédiate** pour toute clé validée, le tutoriel et les réglages simples (`Enregistré ✓`) — fini la perte de clé si on ferme sans cliquer `Enregistrer` !
+  - **Notification unique à la 1re fermeture (`✕`) vers le tray** (`tray_hint_shown=True`) expliquant que Tuxthographe continue près de l'horloge.
+  - Pastille & tooltip du tray (`tray_icon.py`) et toast (`toast.py`) reflétant toujours le moteur actif (couleur + symbole/texte distinct pour daltonisme).
+  - Audit focus clavier visible (`Tab`/`Shift+Tab`) et WCAG AA/AAA sur toutes les nouvelles couleurs/badges.
+
+#### Techniques sûres vs Pièges évités
+- **Piège évité :** Laisser `ui.py` grossir au-delà de 3 000 lignes rendrait chaque retouche fragile. → **Meilleure technique :** Architecture modulaire `tuxthographe/ui/` avec contrôleur d'état propre.
+- **Piège évité :** Cacher la sauvegarde derrière un bouton en bas à droite après `Tester la connexion ✓`. → **Meilleure technique :** Auto-save immédiat avec indicateur `Enregistré ✓`.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [ ] Audit mathématique WCAG AA (≥ 4,5:1) et AAA Contraste élevé (≥ 7:1) sur 100 % des paires de couleurs (y compris nouveaux badges moteur et alertes).
+- [ ] **Smoke test GUI CustomTkinter réel automatisé** :
+  - Lancement config vierge → ouverture auto Tutoriel 4 étapes, test parcours En ligne + Hors-ligne + auto-détection clé + sauvegarde immédiate.
+  - Vérification Mode Simple (4 vues uniquement, 0 widget avancé visible) puis bascule Mode Avancé (toutes vues visibles).
+  - Test 1re fermeture vers tray (`tray_hint_shown` passe à `True`).
+  - Test 4 thèmes + échelles `0.9` / `1.0` / `1.15` / `1.3` + modales QR, Erreur `TUX-*`, Crash, MAJ, Aide IA.
+- [ ] Vérification `main.py --version` et `main.py --diagnose` (JSON valide, 0 secret).
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q5.1** — Préfères-tu que le badge moteur actif dans la barre latérale/Accueil affiche : `A: Le nom simple ("Cloud · Gemini", "Hors-ligne · Classique")` ou `B: Le nom du modèle exact aussi ("Cloud · Gemini Flash")` ?
+- **Q5.2** — Quand l'utilisatrice ou un proche appuie sur `✕` (fermer la fenêtre) : `A: Réduire dans le tray (avec bulle explicative la 1re fois, recommandé)` ou `B: Demander au 1er clic s'il préfère réduire ou quitter` ?
+- **Q5.3** — Dans le Tutoriel Étape 2 (En ligne), veux-tu afficher uniquement **Google Gemini (gratuit)** par défaut avec un lien discret *« J'ai une clé Claude / OpenAI / Mistral »* pour ne pas perdre les proches ? (`A: Oui, Gemini en avant + lien replié (recommandé)` / `B: Afficher Gemini et Claude côte à côte`)
+- **Q5.4** — Pour les sons discrets d'accessibilité : `A: Désactivés par défaut (activables en 1 clic)` / `B: Activés par défaut` ?
+- *(L'IA ajoutera ici d'autres questions rapides après le rendu GUI réel.)*
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+### PALIER 6 — Refonte Android : Clavier Anti-Reboot, Multi-Clés, QR Scanner, MAJ, Bug Report, Mode Simple & Tutoriel
+- **Statut :** `[ ] À faire`
+- **Branche cible :** `v0.5/p6-android-core-ime-ux`
+
+#### Ce qui est à faire
+- [ ] **6.1** **Correction racine du bug clavier au redémarrage (« Ceinture + Bretelles »)** :
+  - Passer `ConfigRepository` et `SecretStore` en initialisation **100 % paresseuse (`by lazy`)** dans `TuxApplication.kt` + garde *Direct Boot* (`UserManager.isUserUnlocked`) → démarrage < 20 ms, zéro crash/blocage au reboot.
+  - Refondre `TuxQuickImeService.kt` :
+    - Si l'IME Tux est ouvert au démarrage système sans bascule utilisateur explicite, ou sur un champ mot de passe/PIN/numérique → bascule immédiate (`switchToPreviousInputMethod()`) ou blocage sécurisé « Champ protégé ».
+    - **Retour automatique garanti** vers le clavier habituel après action (activé par défaut) + bouton **`⌨ Clavier`** toujours visible et explicite (fini l'abréviation obscure `Clav.`).
+    - **Bouton `↩ Annuler` (Undo 1-clic)** robuste (mémorise en RAM `(texte_original, texte_remplacé)` et réinjecte en lot atomique `beginBatchEdit`/`endBatchEdit` avec repli presse-papier sur WebViews récalcitrantes).
+    - **Badge discret du moteur actif dans un coin** (`Cloud · Gemini`, `Local · Qwen3`, `Classique · Grammalecte`, `Hors-ligne`) avec couleur + texte/symbole distinct pour daltonisme.
+  - **Supprimer le bouton dangereux `Choisir clavier`** de l'accueil simple (`activity_main.xml`) et ajouter un **détecteur permanent `DEFAULT_INPUT_METHOD`** : si Tuxthographe est défini par erreur comme clavier principal, afficher une bannière rouge claire + bouton 1-clic pour remettre le clavier habituel (Gboard, Samsung, etc.).
+- [ ] **6.2** **Alignement cœur Kotlin avec la v0.5 Desktop** :
+  - `SecretStore` & `KeyPool` multi-clés chiffrés Android Keystore AES-256-GCM + rotation auto sur `429` (RPM vs `PerDay`).
+  - `HybridRouter` + Streaming SSE / timeout TTFT 4–5 s + **Liste noire Confidentialité par `packageName`** (via `EditorInfo.packageName` fiable à 100 %, zéro accès réseau sur apps bancaires/mots de passe) + **Style naturel anti-tics IA + post-nettoyage typographique** alignés avec Desktop.
+  - `ErrorCatalog` (`TUX-*`) + `CrashGuard` (`Thread.setDefaultUncaughtExceptionHandler` écrivant `last_crash.json` schéma v2 sanitisé) + envoi 1-clic vers le Cloudflare Worker (`AlaarYo/Tuxthographe-reports`) + secours copier/partager.
+- [ ] **6.3** **Scanner QR intégré 100 % hors-ligne** :
+  - CameraX + ZXing embarqué léger → scanne le QR compact généré par le PC, demande le PIN 6 chiffres, déchiffre AES-256-GCM (PBKDF2 300k) et importe toutes les clés API d'un coup.
+- [ ] **6.4** **Vérification silencieuse des mises à jour GitHub au démarrage** :
+  - Dans `MainActivity`, vérification asynchrone non bloquante (cache `ETag`, respect 4G/limitée, comparaison `versionCode` + SemVer, vérification SHA-256 avant installation), bandeau optionnel (`Mettre à jour` / `Plus tard` / `Ignorer`).
+- [ ] **6.5** **Refonte UX Android : Mode Simple (4 onglets), `Options avancées` & Tutoriel 4 étapes** :
+  - **Mode Simple** centré sur **1 seule méthode : le Clavier compagnon Tuxthographe** (formulation universelle *« votre clavier habituel (Gboard, Samsung…) »*). Bulle flottante Accessibilité, Menu Sélection, Partager, Tuile rapide, Wi-Fi `manifest.json`, `owner/repo`, Ollama/LAN, Température et Prompts bruts rangés derrière **`Afficher les options avancées`**.
+  - **Tutoriel interactif 4 étapes** :
+    1. Bienvenue & Choix *En ligne* vs *Hors-ligne* + bouton **`Déjà installé sur PC ? Scanner le QR code`** + accès `A+`/Contraste.
+    2. Clé API (guide 1-clic + collage intelligent + sauvegarde immédiate) OU Hors-ligne.
+    3. Activer le Clavier Tuxthographe **sans le mettre par défaut** (schéma visuel + 1 seul bouton `Ouvrir les réglages claviers` + vérif auto `onResume`).
+    4. Essai en vrai sur phrase pré-remplie avec détection en direct de la correction via la mini-barre clavier + lien *« Je ne trouve pas le bouton `⌨` → Aide (mon IA) »*.
+  - Bouton **`Aide (mon IA)`**, support TalkBack complet, cibles tactiles ≥ 48 dp, et support `fontScale` 130–150 % sans texte tronqué.
+
+#### Techniques sûres vs Pièges évités
+- **Piège évité #1 (`android:isAuxiliary="true"` seul) :** Exclut l'IME du bouton rapide 🌐/⌨️ sur plusieurs Android (Samsung/Xiaomi/AOSP) et casse le geste favori de l'utilisatrice ! → **Meilleure technique :** Architecture « Ceinture + Bretelles » (init `lazy` + garde Direct Boot + auto-retour + détecteur `DEFAULT_INPUT_METHOD`).
+- **Piège évité #2 (Bouton « Choisir clavier » sur l'accueil) :** Pousse les proches à remplacer leur clavier principal par Tuxthographe. → **Meilleure technique :** Supprimé de l'accueil ; seul `Réglages claviers` reste accessible.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [ ] Tests unitaires JUnit + MockWebServer : `KeyPool` rotation `429`, `HybridRouter` liste noire (0 requête réseau), `ErrorCatalog`, `CrashGuard` (0 secret), `AppUpdater` (SemVer + `versionCode` + `ignoredVersion` + SHA-256).
+- [ ] **Test d'interopérabilité crypto Python ↔ Kotlin** : Kotlin déchiffre exactement le vecteur QR AES-256-GCM généré par Python au Palier 4 (et rejette mauvais PIN / payload altéré).
+- [ ] Tests Mode Simple vs Avancé (éléments avancés `View.GONE` par défaut) et détecteur `DEFAULT_INPUT_METHOD`.
+- [ ] Compilation & tests complets : `gradlew.bat testStandardDebugUnitTest testBulleDebugUnitTest assembleStandardRelease assembleBulleRelease` + vérification permissions (`Standard` sans Accessibilité) et signatures.
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q6.1** — Après avoir appuyé sur `Corriger` ou `Reformuler` dans le clavier Tux, combien de secondes veux-tu laisser le bouton `↩ Annuler` visible avant le retour automatique vers ton clavier habituel ? (`A: Rester sur Tux pour pouvoir annuler facilement, avec bouton "⌨ Clavier" gros et évident` / `B: Retour auto après 3–4 s` / `C: Retour auto immédiat, option configurable`)
+- **Q6.2** — Sur la mini-barre clavier Tux, où préfères-tu le badge discret du moteur actif ? (`A: En haut à droite (recommandé)` / `B: En haut à gauche` / `C: En bas`)
+- **Q6.3** — Pour la liste noire Android (`packageName`), veux-tu pré-cocher automatiquement les apps bancaires / gestionnaires de mots de passe populaires (Bitwarden, KeePassDX, 1Password, banques FR…) ? (`Oui` / `Non, l'utilisateur choisit`)
+- **Q6.4** — Veux-tu garder la petite vibration (retour haptique) activée par défaut quand une correction réussit sur téléphone ? (`Oui` / `Non`)
+- *(L'IA ajoutera ici d'autres questions rapides.)*
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+### PALIER 7 — IA Locale Android Complète (Grammalecte QuickJS, Stockage Interne/SD, `WorkManager` & Processus `:llm`)
+- **Statut :** `[ ] À faire`
+- **Branche cible :** `v0.5/p7-android-local-ai`
+
+#### Ce qui est à faire
+- [ ] **7.1** **Sonde matériel & réseau Android (`HardwareProbe.kt` & `NetworkProbe.kt`)** :
+  - Détection RAM totale/libre (`ActivityManager.MemoryInfo`), ABI ARM64, GPU/Vulkan, niveau batterie + mode économie (`PowerManager.isPowerSaveMode()`).
+  - Détection connexion 4G/limitée (`ConnectivityManager.isActiveNetworkMetered()`).
+  - Recommandation automatique sur les **3 paliers** (`0: Grammalecte sans IA`, `1: SLM Équilibré`, `2: SLM Puissant`) + override manuel.
+- [ ] **7.2** **Sélecteur de stockage natif POSIX (Stockage interne vs Carte SD)** :
+  - Utiliser `context.getExternalFilesDirs(null)` pour lister Stockage interne et Carte SD amovible avec espace libre (`StatFs`), sans aucune permission intrusive et en vrai chemin POSIX compatible `mmap`.
+  - Afficher la mention honnête : *« Carte SD : libère la mémoire du téléphone, premier chargement un peu plus lent, vitesse identique ensuite »*.
+  - Boutons *« Déplacer le modèle »* et *« Supprimer les modèles »*.
+- [ ] **7.3** **Palier 0 hors-ligne sans IA — Grammalecte via QuickJS** :
+  - Embarquer/exécuter le cœur JS de Grammalecte dans QuickJS (100 % hors-ligne, ~15 Mo, 0 permission réseau).
+  - Affichage explicite *« Correction classique Grammalecte — sans IA »* dans le badge clavier et l'UI.
+- [ ] **7.4** **Téléchargements propres intégrés (`ModelDownloadWorker.kt`)** :
+  - **`WorkManager` + `ForegroundService` (`dataSync`)** : ne se fait jamais tuer écran verrouillé.
+  - Notification Android propre avec barre de progression, %, vitesse, boutons *Pause / Annuler*, alerte *« Prêt à l'emploi »*.
+  - Reprise HTTP `Range`, fichier `.part`, vérification **SHA-256** obligatoire, **alerte 4G/limitée** avec option *« Démarrer automatiquement dès qu'un Wi-Fi illimité est disponible »* (`NetworkType.UNMETERED`).
+- [ ] **7.5** **Processus isolé `LocalLlmService` (`android:process=":llm"`)** :
+  - Exécution obligatoire du runtime SLM (LiteRT-LM prioritaire ou runtime GGUF isolé) dans un processus séparé `:llm` avec `ForegroundService` + déchargement auto après inactivité (*idle unload*) + gestion batterie (< 20–25 % → Cloud si autorisé ou Grammalecte, jamais sur liste noire).
+  - Communication IPC propre (AIDL/Messenger) entre `:llm` et l'UI / `TuxQuickImeService`.
+  - Option **Relais Wi-Fi / Tailscale vers mon PC Tuxthographe** rangée dans `Options avancées`.
+
+#### Techniques sûres vs Pièges évités
+- **Piège évité #1 (Charger un LLM dans le process IME) :** Le *Low Memory Killer* Android tue immédiatement le processus IME et fait disparaître le clavier de l'utilisateur ! → **Meilleure technique :** Isolation stricte dans `android:process=":llm"` : si Android manque de RAM et tue `:llm`, le clavier `TuxQuickImeService` reste 100 % vivant et bascule proprement sur Grammalecte ou affiche un message clair.
+- **Piège évité #2 (SAF `ACTION_OPEN_DOCUMENT_TREE` pour carte SD) :** Donne des `content://` incompatibles avec `mmap`. → **Meilleure technique :** `getExternalFilesDirs(null)`.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [ ] Tests unitaires `HardwareProbe`, `NetworkProbe`, sélection volumes stockage & espace libre, politique batterie/liste noire, manifeste & vérification SHA-256.
+- [ ] Test réel **Grammalecte QuickJS** sur un corpus de phrases françaises avec fautes (vérification corrections, latence, mémoire).
+- [ ] Test de résilience IPC `:llm` : vérifier qu'un crash ou arrêt forcé de `:llm` laisse `TuxQuickImeService` et `MainActivity` 100 % stables avec message d'erreur `TUX-LOC-OOM` propre.
+- [ ] Mesure de la taille des 2 APK Release (`Standard` & `Bulle`) : confirmer **< 35 Mo** hors modèles téléchargés à la demande.
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q7.1** — Si le téléchargement d'un modèle IA est lancé sur téléphone et que le Wi-Fi coupe en cours de route (passage en 4G), comportement par défaut ? (`A: Mettre en pause automatiquement et reprendre dès le retour du Wi-Fi (recommandé)` / `B: Continuer en 4G`)
+- **Q7.2** — Si un téléphone n'a que 4 Go de RAM : `A: Masquer le bouton IA locale lourde en Mode Simple et proposer directement Grammalecte (recommandé, override dispo en Mode Avancé)` / `B: Montrer quand même le bouton avec un gros avertissement` ?
+- **Q7.3** — Délai de déchargement auto du modèle local sur Android (*idle unload* pour préserver RAM & batterie) : `A: 2 minutes (recommandé mobile)` / `B: 5 minutes` ?
+- *(L'IA ajoutera ici d'autres questions rapides techniques après mesure des tailles/perfs.)*
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+### PALIER 8 — Passe Finale UX, Tutoriel & « Test Yeux Neufs » (Desktop + Android)
+- **Statut :** `[ ] À faire`
+- **Branche cible :** `v0.5/p8-ux-polish-audit`
+
+#### Ce qui est à faire
+- [ ] **8.1** **Relecture complète « Yeux Neufs »** de chaque écran, chaque bouton, chaque message d'erreur `TUX-*`, chaque explication pédagogique (`Style naturel`, `Patch`, `Empreinte`, `Grammalecte`, `Carte SD`, `Liste noire`, `Clavier compagnon`) et chaque étape des 2 tutoriels (Desktop & Android).
+- [ ] **8.2** **Audit automatisé « Zéro Jargon » en Mode Simple** :
+  - Test automatisé vérifiant qu'aucun écran visible en Mode Simple (Desktop & Android) ne contient de termes développeur (`DPAPI`, `manifest.json`, `owner/repo`, `Diff`, `tok`, `timeout`, `stdout`, `UIA`, `SSE`, `TTFT`, `mmap`).
+- [ ] **8.3** **Audit Accessibilité WCAG 2.1 & Mobile complet** :
+  - Desktop : contrastes AA (≥ 4,5:1) et AAA Contraste élevé (≥ 7:1), navigation 100 % clavier (`Tab`, `Ctrl+1..4`, `Échap`, `F1`), anneaux de focus visibles, échelle 90–130 %, double encodage couleur + symbole/texte partout (daltonisme).
+  - Android : `contentDescription` TalkBack sur 100 % des éléments interactifs, cibles ≥ 48 dp, zéro texte coupé à `fontScale = 1.5f`.
+- [ ] **8.4** **Vérification de bout en bout des parcours proches** :
+  - Parcours 1 : *« Ma mère sur Windows 11 avec clé Gemini »*.
+  - Parcours 2 : *« Un proche hors-ligne sur vieux PC 4 Go (Grammalecte) »*.
+  - Parcours 3 : *« Un proche sur Android qui scanne le QR code du PC et utilise le 2e clavier »*.
+  - Parcours 4 : *« Un proche rencontre un bug → clique Signaler ou Aide (mon IA) »*.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [ ] Tests automatisés Mode Simple (0 jargon + 4 vues/4 onglets seulement) sur Desktop et Android.
+- [ ] Tests automatisés des 2 Tutoriels complets (toutes branches : En ligne, Hors-ligne, QR, Passer, Revoir, garde anti-clavier-par-défaut).
+- [ ] Suite complète accessibilité (WCAG mathématique Python + lint/ressources Android).
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q8.1** — L'IA te listera ici tous les libellés/textes d'accueil, de boutons et d'explications où deux formulations sont possibles, pour que tu choisisses ton ton préféré en 1 minute.
+- **Q8.2** — Y a-t-il une phrase d'exemple spécifique (ou drôle/sympa) que tu aimerais mettre dans le champ d'essai de l'Étape 4 du tutoriel ?
+- *(L'IA ajoutera ici ses observations de la passe « Yeux Neufs ».)*
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+### PALIER 9 — Packaging Multi-OS Léger, Recette Finale & Publication v0.5.0
+- **Statut :** `[ ] À faire`
+- **Branche cible :** `v0.5/p9-packaging-release`
+
+#### Ce qui est à faire
+- [ ] **9.1** **Packaging Windows léger sans droits admin (CI GitHub Actions)** :
+  - Build `PyInstaller --onedir` empaqueté en installateur léger **Inno Setup** (`Tuxthographe-Setup-0.5.0.exe`, sans admin, mise à jour en place conservant clés/réglages) **+** archive **`Tuxthographe-0.5.0-windows-portable.zip`** (+ checksums `SHA256SUMS.txt`).
+- [ ] **9.2** **Packaging Linux & NixOS** :
+  - Mise à jour `flake.nix`, `shell.nix`, `installers/nixos/install_nixos.sh` (autostart stable sans `/nix/store`) **+** archive portable Linux dans la CI GitHub Releases.
+- [ ] **9.3** **Packaging Android Release** :
+  - Génération et vérification finale des 2 APK Release signés (`Tuxthographe-0.5.0-standard.apk` et `Tuxthographe-0.5.0-bulle.apk`) + `SHA256SUMS.txt`.
+- [ ] **9.4** **Documentation & Guide « Proches » (1 page)** :
+  - Mise à jour `README.md`, `CHANGELOG.md`, `AGENTS.md`, `docs/AIDE_IA.md`, `__version__ = "0.5.0"`.
+  - Rédaction d'un **Guide d'installation 1 page ultra-simple pour tes proches** (`docs/GUIDE_PROCHES.md` : 1 bloc Windows, 1 bloc Android, 1 bloc « En cas de souci »).
+- [ ] **9.5** **Recette finale « Zéro Régression » & Publication GitHub** :
+  - Merge sur `main`, tag annoté `v0.5.0`, push et vérification des artefacts de la GitHub Release.
+  - Installation locale sur ton PC Windows pour test final en conditions réelles.
+
+#### Tests autonomes à exécuter avant de rendre la main
+- [ ] 100 % des tests Python (`test_core.py`, `test_v03.py`, `test_v04.py`, `test_v05.py`) verts sur Windows **et** CI Ubuntu.
+- [ ] 100 % des tests Android JUnit verts + 2 APK Release signés et vérifiés (`apksigner` / permissions).
+- [ ] Audit sécurité complet sur le diff final (0 secret, chiffrement vérifié, liste noire vérifiée).
+- [ ] Audit encodages & parité OS : LF strict sur `.sh`/`.nix`/`.yml`, UTF-8 BOM sur `install_windows.ps1`, parité 100 % des symboles `win32_ops`/`linux_ops`, aucun import Windows non protégé.
+- [ ] Test réel de l'exécutable Windows packagé (lancement à froid, tutoriel, raccourcis, zone d'essai, diagnostic, auto-MAJ).
+
+#### Questions rapides à poser (Prompt 1 → Prompt 2)
+- **Q9.1** — Avant de publier la Release `v0.5.0` publique, veux-tu d'abord la marquer **`Pre-release` (Bêta proches)** sur GitHub ou directement **`Latest` (v0.5.0 stable)** ? (`A: Pre-release d'abord` / `B: Latest stable direct`)
+- **Q9.2** — Veux-tu que j'installe automatiquement la `v0.5.0` sur ton PC Windows et lance `Partager_APK_WiFi.bat` à la toute fin pour tester sur ton téléphone ? (`Oui` / `Non, je le ferai`)
+- *(L'IA ajoutera ici toute dernière question de release.)*
+
+#### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
+*(Vide — à remplir après les réponses de l'utilisatrice)*
+
+---
+
+## 5. Journal vivant des modifications (ajouts, retraits & explications)
+
+> *Toute discussion qui ajoute, modifie ou retire un élément de cette roadmap ajoute une ligne ci-dessous avec la date et la raison.*
+
+| Date | Discussion / Contexte | Action (Ajout / Retrait / Modification) | Explication |
+| :--- | :--- | :--- | :--- |
+| 2026-12-26 | Création initiale (`Préparation De Mise À Jour`) | Création de `ROADMAP_V05.md` + lien dans `AGENTS.md` | Consolidation exhaustive de toutes les discussions récentes (`Étude IA Locale`, `Optimisation Code & UX`, `Préparation Refonte v0.5`, `Redesign Logo`, `Coût en Go`, `Détection IA & Style Humain`), mise en place du protocole en 3 prompts par palier (`go` → réponses rapides → affinement) et pré-stockage des premières questions rapides. |
+| 2026-12-26 | Palier 0 — Prompt 1 (`go palier 0`, branche `v0.5/p0-foundation-logo-ci`) | Exécution complète Palier 0 + durcissement `.gitignore` + CI Release Android + `tests/test_v05.py` | Logo Tux Professeur vérifié et commité, audit sécurité de tout l'historique Git (0 vraie clé/token, 0 fichier privé), signature Release Android persistante (`TUX_*`, `keystore.properties` gitignoré, `ANDROID_KEYSTORE_BASE64`/`B64`, `apksigner`, `SHA256SUMS.txt`, tags `v*`, fallback debug local), tests Python **93/93 OK**, CLI `--version`/`--diagnose` OK, tests unitaires Android (`Standard` + `Bulle`) et assemblage Release hors ligne OK (note : `lintVital` exclu en `--offline`). Questions `Q0.1` à `Q0.6` prêtes. |

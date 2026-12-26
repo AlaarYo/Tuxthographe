@@ -20,15 +20,30 @@ val propVersionName = (project.findProperty("tuxVersionName") as String?)
     ?: versionProps.getProperty("VERSION_NAME")
     ?: "0.3.0-android-test"
 
-val keystorePath = System.getenv("TUX_KEYSTORE_PATH")
-val keystorePassword = System.getenv("TUX_KEYSTORE_PASSWORD")
-val keyAliasEnv = System.getenv("TUX_KEY_ALIAS")
-val keyPasswordEnv = System.getenv("TUX_KEY_PASSWORD")
-val hasReleaseSigning = !keystorePath.isNullOrBlank() &&
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) {
+        f.inputStream().use { load(it) }
+    }
+}
+
+val rawKeystorePath = System.getenv("TUX_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("storeFile")?.takeIf { it.isNotBlank() }
+val resolvedKeystoreFile = rawKeystorePath?.let { path ->
+    val candidate = file(path)
+    if (candidate.isAbsolute) candidate else rootProject.file(path)
+}
+val keystorePassword = System.getenv("TUX_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("storePassword")?.takeIf { it.isNotBlank() }
+val keyAliasEnv = System.getenv("TUX_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("keyAlias")?.takeIf { it.isNotBlank() }
+val keyPasswordEnv = System.getenv("TUX_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: keystoreProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+val hasReleaseSigning = resolvedKeystoreFile != null &&
+    resolvedKeystoreFile.exists() &&
     !keystorePassword.isNullOrBlank() &&
     !keyAliasEnv.isNullOrBlank() &&
-    !keyPasswordEnv.isNullOrBlank() &&
-    file(keystorePath).exists()
+    !keyPasswordEnv.isNullOrBlank()
 
 android {
     namespace = "fr.tuxthographe.android"
@@ -66,7 +81,7 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(keystorePath!!)
+                storeFile = resolvedKeystoreFile
                 storePassword = keystorePassword
                 keyAlias = keyAliasEnv
                 keyPassword = keyPasswordEnv

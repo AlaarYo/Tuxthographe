@@ -41,3 +41,6 @@ android/app/build/
 android/dist/
 android/*.keystore
 android/*.jks
+*.keystore
+*.jks
+android/keystore.properties

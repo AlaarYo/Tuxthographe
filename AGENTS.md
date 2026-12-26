@@ -13,6 +13,16 @@ Configurations principales ciblées :
 
 Identité visuelle : **Tux Professeur** minimaliste (lunettes + bras tendu avec baguette), généré en Python dans `tuxthographe/icon_art.py` et exporté dans `assets/`.
 
+## Plan directeur vivant de la v0.5 (`ROADMAP_V05.md`)
+
+Le fichier `ROADMAP_V05.md` à la racine du dépôt est la **source de vérité partagée entre toutes les discussions** pour la refonte **v0.5.0**.
+- **Avant toute action sur la v0.5** : lire `ROADMAP_V05.md` pour connaître l'état exact des paliers, les décisions déjà verrouillées, ce qui est volontairement écarté et les questions ouvertes.
+- **Protocole en 3 prompts par gros palier** :
+  1. **Prompt 1 (`go` / `go palier N`)** : réaliser le **maximum en autonomie** sur tout le palier (code + tests autonomes 100 % verts), mettre à jour `ROADMAP_V05.md`, et **stocker un maximum de questions rapides** (QCM / Oui-Non / choix courts) pour affiner.
+  2. **Prompt 2 (Réponses rapides)** : consigner toutes les réponses dans `ROADMAP_V05.md` (et ajuster les autres paliers si nécessaire).
+  3. **Prompt 3 (`go` / `go affinage`)** : affiner tout le code du palier grâce aux réponses, relancer tous les tests, marquer le palier `[x] Validé & affiné` et journaliser dans `ROADMAP_V05.md`.
+- **Édition vivante** : toute discussion peut ajouter, modifier ou retirer des éléments dans `ROADMAP_V05.md` en expliquant pourquoi dans son **Journal vivant des modifications**.
+
 ## Carte des fichiers
 
 ```text
