@@ -107,6 +107,24 @@ class TestPalier0SecurityAndCI(unittest.TestCase):
         for palier in range(10):
             self.assertIn(f"PALIER {palier}", text, f"ROADMAP_V05.md missing PALIER {palier}")
 
+    def test_palier0_refinements_versions_ci_and_keystore_helper(self) -> None:
+        from tuxthographe import __version__
+
+        self.assertEqual(__version__, "0.5.0-dev")
+        android_ver = (REPO_ROOT / "android" / "version.properties").read_text(encoding="utf-8")
+        self.assertIn("VERSION_NAME=0.5.0-android-dev", android_ver)
+
+        for workflow_name in ("android-apk.yml", "python-tests.yml"):
+            wf_path = REPO_ROOT / ".github" / "workflows" / workflow_name
+            wf_raw = wf_path.read_bytes()
+            self.assertNotIn(b"\r\n", wf_raw, f"{workflow_name} must remain LF only")
+            wf_text = wf_raw.decode("utf-8")
+            self.assertIn("v0.5", wf_text, f"{workflow_name} missing v0.5 trigger")
+            self.assertIn("v0.5/*", wf_text, f"{workflow_name} missing v0.5/* trigger")
+
+        self.assertTrue((REPO_ROOT / "installers" / "android" / "setup_release_keystore.ps1").exists())
+        self.assertTrue((REPO_ROOT / "docs" / "GUIDE_KEYSTORE_ANDROID.md").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

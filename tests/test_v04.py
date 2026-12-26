@@ -103,7 +103,8 @@ class TestThemeAndWCAG(unittest.TestCase):
 
 class TestConfigV04AndPortability(unittest.TestCase):
     def test_version_is_stable_040(self) -> None:
-        self.assertEqual(__version__, "0.4.0")
+        parts = tuple(int(x) for x in __version__.split("-", 1)[0].split(".")[:2])
+        self.assertGreaterEqual(parts, (0, 4))
 
     def test_accessibility_defaults_clamping_and_roundtrip(self) -> None:
         cfg = AppConfig()

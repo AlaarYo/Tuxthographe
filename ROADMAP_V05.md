@@ -28,7 +28,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
    - L'IA lit `ROADMAP_V05.md` et vérifie les dépendances du palier.
    - L'IA fait le **MAXIMUM en autonomie** sur tout le palier : architecture, code complet, gestion d'erreurs, documentation locale, et **exécution de 100 % des tests autonomes** jusqu'à ce qu'ils soient verts.
    - L'IA met à jour les cases `[x]` dans `ROADMAP_V05.md` et passe le statut du palier à `[~] Codé — en attente de réponses`.
-   - **L'IA stocke un maximum de questions courtes et rapides** (format QCM `A/B/C`, `Oui/Non`, ou choix numérotés très faciles à répondre en 30 secondes) dans le bloc **« Questions rapides à poser »** du palier ET les présente clairement dans sa réponse. Plus il y a de questions précises et rapides sur les comportements, libellés, seuils, ergonomie et cas limites, mieux l'IA comprend l'intention exacte.
+   - **L'IA stocke un maximum de questions courtes et rapides** (format QCM `A/B/C`, `Oui/Non`, choix numérotés très faciles à répondre en 30 secondes) dans le bloc **« Questions rapides à poser »** du palier ET les pose via l'interface dédiée `ask_question` d'Antigravity (préférée par l'utilisatrice). Plus il y a de questions précises et rapides sur les comportements, libellés, seuils, ergonomie et cas limites, mieux l'IA comprend l'intention exacte.
 2. **Prompt 2 — Utilisatrice : réponses rapides aux questions**
    - L'utilisatrice répond rapidement (ex. `1A, 2 oui, 3B, 4 non…`), peut ajouter/enlever des éléments ou donner des précisions.
    - L'IA enregistre toutes les réponses dans le bloc **« Réponses & décisions d'affinage »** de `ROADMAP_V05.md` (et ajuste les autres paliers si une réponse les impacte). Si un détail critique reste ambigu, elle pose 1 ou 2 micro-questions complémentaires, sinon elle confirme que le plan d'affinage est prêt.
@@ -64,6 +64,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 7. **Batterie simplifiée** : pas de bascule dynamique d'un gros LLM local vers un petit LLM local (cold start coûteux). Uniquement bascule optionnelle vers Cloud (si autorisé + avertissement) ou Grammalecte sous 20–25 % / mode économie OS — **jamais** si l'app est en liste noire Confidentialité.
 8. **Philosophie UX** : **Mode Simple par défaut** (utilisable par un proche non technique comme « ma mère ») + interrupteur **`Afficher les options avancées`** qui range tout le technique/bidouilleur (Ollama/LAN, prompts bruts, températures, Bulle/Menu sélection Android, Diagnostic).
 9. **Clavier Android** : le **deuxième clavier utilitaire (`TuxQuickImeService`)** est la méthode principale adorée par l'utilisatrice (2 gros boutons + `↩ Annuler` + `⌨ Clavier` + badge moteur dans un coin), mais Tuxthographe **ne doit JAMAIS être le clavier par défaut au démarrage**.
+10. **Stratégie Git v0.5** : travail sur une branche d'intégration **`v0.5`** (et sous-branches `v0.5/*`) jusqu'au Palier 9 ; `main` reste propre et stable sur `v0.4.0`. CI Python et Android actives sur `v0.5` et `v0.5/*`. Version en cours : **`0.5.0-dev`** (Desktop) et **`0.5.0-android-dev`** (Android).
 
 ### Ce qui est volontairement ÉCARTÉ pour la v0.5
 - ❌ **Pas de détecteur d'IA local PyTorch / Transformers** embarqué (trop lourd en RAM/disque sur Windows, NixOS et Android).
@@ -84,7 +85,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 
 | Palier | Titre | Statut | Internet estimé* | Modèle conseillé |
 | :---: | :--- | :---: | :---: | :--- |
-| **0** | Base propre, Logo Tux Professeur, Audit GitHub & CI Release | `[~] Codé — en attente de réponses` | ~10–30 Mo | Helium (High) / Orchestrator |
+| **0** | Base propre, Logo Tux Professeur, Audit GitHub & CI Release | `[x] Validé & affiné` | ~10–30 Mo | Helium (High) / Orchestrator |
 | **1** | Cœur Réseau Ultra-Rapide, Multi-Clés, Routage & Correctifs Traces PC | `[ ] À faire` | ~30–100 Mo | Orchestrator (Neon High) |
 | **2** | Style Humain Naturel & Anti-Détection IA (Socle + Tests + 2 Voies) | `[ ] À faire` | ~15–40 Mo | Orchestrator (Neon High) |
 | **3** | Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (PC) | `[ ] À faire` | ~60–150 Mo *(+1,2–2,5 Go si test réel GGUF)* | Orchestrator (Neon High) |
@@ -104,8 +105,8 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 ---
 
 ### PALIER 0 — Base propre, Logo Tux Professeur, Audit GitHub & CI Release
-- **Statut :** `[~] Codé — en attente de réponses`
-- **Branche cible :** `v0.5/p0-foundation-logo-ci`
+- **Statut :** `[x] Validé & affiné`
+- **Branche cible :** `v0.5/p0-foundation-logo-ci` → intégrée dans **`v0.5`**
 
 #### Ce qui est à faire
 - [x] **0.1** Vérifier et commiter proprement le travail local déjà présent sur le nouveau logo **Tux Professeur** (inspiration TuxGuitar kitsch/glossy, béret ajusté, stylo-plume symétrique, livre ouvert, pieds affinés, lisible en petit) : `tuxthographe/icon_art.py`, `assets/tux_professor.*`, `android/app/src/main/res/drawable/ic_tux_professor.xml`, mipmaps Android et `android/version.properties`.
@@ -132,7 +133,12 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 - **Q0.6** — Quand le Palier 0 sera affiné au Prompt 3, veux-tu qu'on fusionne et pousse directement sur `main` à la fin de chaque palier, ou qu'on garde une branche d'intégration `v0.5` jusqu'à la fin ? (`A: Branche d'intégration v0.5` / `B: Fusion sur main à chaque palier`)
 
 #### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
-*(Vide — à remplir après les réponses de l'utilisatrice)*
+- **Q0.1 (Logo Tux Professeur)** : **Validé tel quel** pour la v0.5 (aucune retouche à faire).
+- **Q0.2 (Keystore Android Release)** : **Confiance à l'IA (recommandé)** → créer un petit script/commande clé-en-main + mini-guide ultra-simple en 3 étapes (sans jargon) pour générer son keystore et le copier dans les Secrets GitHub.
+- **Q0.3 (Version pendant le chantier)** : Passer dès maintenant en **`0.5.0-dev`** (`tuxthographe/__init__.py` et `android/version.properties`).
+- **Q0.4 (E-mail commits Git)** : **Garder l'adresse e-mail actuelle** dans les métadonnées Git.
+- **Q0.5 (CI Android sur `v0.5/*`)** : **Confiance à l'IA (recommandé)** → activer aussi la CI Android (`.github/workflows/android-apk.yml`) et Python (`.github/workflows/python-tests.yml`) sur les branches `v0.5` et `v0.5/*` pour vérifier automatiquement chaque palier avant la sortie finale.
+- **Q0.6 (Stratégie de branches Git)** : **Branche d'intégration `v0.5`** jusqu'au Palier 9 (`main` reste propre et stable sur `v0.4.0` pendant toute la refonte).
 
 ---
 
@@ -566,3 +572,4 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | :--- | :--- | :--- | :--- |
 | 2026-12-26 | Création initiale (`Préparation De Mise À Jour`) | Création de `ROADMAP_V05.md` + lien dans `AGENTS.md` | Consolidation exhaustive de toutes les discussions récentes (`Étude IA Locale`, `Optimisation Code & UX`, `Préparation Refonte v0.5`, `Redesign Logo`, `Coût en Go`, `Détection IA & Style Humain`), mise en place du protocole en 3 prompts par palier (`go` → réponses rapides → affinement) et pré-stockage des premières questions rapides. |
 | 2026-12-26 | Palier 0 — Prompt 1 (`go palier 0`, branche `v0.5/p0-foundation-logo-ci`) | Exécution complète Palier 0 + durcissement `.gitignore` + CI Release Android + `tests/test_v05.py` | Logo Tux Professeur vérifié et commité, audit sécurité de tout l'historique Git (0 vraie clé/token, 0 fichier privé), signature Release Android persistante (`TUX_*`, `keystore.properties` gitignoré, `ANDROID_KEYSTORE_BASE64`/`B64`, `apksigner`, `SHA256SUMS.txt`, tags `v*`, fallback debug local), tests Python **93/93 OK**, CLI `--version`/`--diagnose` OK, tests unitaires Android (`Standard` + `Bulle`) et assemblage Release hors ligne OK (note : `lintVital` exclu en `--offline`). Questions `Q0.1` à `Q0.6` prêtes. |
+| 2026-12-26 | Palier 0 — Prompts 2 & 3 (affinage & verrouillage, branche `v0.5`) | Passage en `0.5.0-dev` / `0.5.0-android-dev`, triggers CI `v0.5` & `v0.5/*`, script `setup_release_keystore.ps1` + `docs/GUIDE_KEYSTORE_ANDROID.md`, création branche d'intégration `v0.5`, préférence `ask_question` actée | Palier 0 marqué `[x] Validé & affiné` après passage de 100 % des tests autonomes Python, CLI et Android ; `main` préservée intacte sur `v0.4.0`. Prêt pour `go palier 1`. |

@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+      - v0.5
+      - "v0.5/*"
     paths:
       - "main.py"
       - "tuxthographe/**"
@@ -17,6 +19,8 @@ on:
   pull_request:
     branches:
       - main
+      - v0.5
+      - "v0.5/*"
 
 jobs:
   test:
