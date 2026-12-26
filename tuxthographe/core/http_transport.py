@@ -165,7 +165,7 @@ class HTTPTransport:
         headers: dict[str, str],
         json_payload: dict[str, Any],
         *,
-        ttft_timeout_s: float = 4.5,
+        ttft_timeout_s: float = 4.0,
         total_timeout_s: float = 60.0,
         on_event: Optional[Callable[[SSEEvent], None]] = None,
         is_token_event: Optional[Callable[[SSEEvent], bool]] = None,

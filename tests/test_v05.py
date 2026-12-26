@@ -253,8 +253,7 @@ class TestPalier1CoreRoutingAndLatency(unittest.TestCase):
         from tuxthographe.engines.gemini import GeminiEngine
 
         cfg = AppConfig()
-        self.assertGreaterEqual(cfg.ttft_timeout_s, 4.0)
-        self.assertLessEqual(cfg.ttft_timeout_s, 5.0)
+        self.assertEqual(cfg.ttft_timeout_s, 4.0)
 
         release_hang = threading.Event()
 
@@ -455,9 +454,21 @@ class TestPalier1CoreRoutingAndLatency(unittest.TestCase):
         from tuxthographe.config import AppConfig
         from tuxthographe.core.error_catalog import TuxCatalogError
         from tuxthographe.core.http_transport import HTTPTransport
+        from tuxthographe.core.privacy import (
+            SUGGESTED_PRIVACY_BLACKLIST_APPS,
+            SUGGESTED_PRIVACY_BLACKLIST_KEYWORDS,
+        )
         from tuxthographe.core.routing import HybridRouter
         from tuxthographe.engines.gemini import GeminiEngine
         from tuxthographe.engines.registry import LLMEngineRegistry
+
+        # Q1.3 : vide par défaut (l'utilisateur remplit librement ou active les suggestions)
+        default_cfg = AppConfig()
+        self.assertEqual(default_cfg.privacy_blacklist_apps, [])
+        self.assertEqual(default_cfg.privacy_blacklist_keywords, [])
+        self.assertIn("keepassxc", SUGGESTED_PRIVACY_BLACKLIST_APPS)
+        for token in ("bitwarden", "impots.gouv", "ameli", "doctolib", "banque"):
+            self.assertIn(token, SUGGESTED_PRIVACY_BLACKLIST_KEYWORDS)
 
         def _handler(h, req):
             _send_json_error(h, 500, "Should never be reached!")
@@ -465,7 +476,12 @@ class TestPalier1CoreRoutingAndLatency(unittest.TestCase):
         srv = _MockHTTPServer(_handler)
         transport = HTTPTransport(http2=False)
         try:
-            cfg = AppConfig(active_provider="gemini", privacy_blacklist_enabled=True)
+            cfg = AppConfig(
+                active_provider="gemini",
+                privacy_blacklist_enabled=True,
+                privacy_blacklist_apps=list(SUGGESTED_PRIVACY_BLACKLIST_APPS),
+                privacy_blacklist_keywords=list(SUGGESTED_PRIVACY_BLACKLIST_KEYWORDS),
+            )
             cfg.set_provider_api_keys("gemini", ["AIzaFakeKey1234567890"])
             reg = LLMEngineRegistry(cfg, gemini_engine=GeminiEngine(base_url=srv.base_url, transport=transport))
             router = HybridRouter(registry=reg)
@@ -652,7 +668,10 @@ class TestPalier1CoreRoutingAndLatency(unittest.TestCase):
         )
         for code in expected_codes:
             self.assertIn(code, ERROR_CATALOG)
-        self.assertEqual(classify_exception(TTFTTimeoutError(4.5, 4600)).code, "TUX-API-TIMEOUT")
+        priv_actions = " ".join(ERROR_CATALOG["TUX-PRIV-BLOCK"].actions)
+        self.assertIn("hors-ligne", priv_actions.lower())
+        self.assertIn("15 Mo", priv_actions)
+        self.assertEqual(classify_exception(TTFTTimeoutError(4.0, 4100)).code, "TUX-API-TIMEOUT")
         self.assertEqual(classify_exception(RuntimeError("401 invalid api key")).code, "TUX-API-401")
         self.assertIn("[TUX-API-429]", format_catalog_error(RuntimeError("429 quota exceeded")))
 

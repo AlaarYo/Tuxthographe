@@ -135,7 +135,7 @@ class OpenAICompatibleEngine:
         api_key: str = "",
         key_index: int = 0,
         timeout_s: float = 35.0,
-        ttft_timeout_s: float = 4.5,
+        ttft_timeout_s: float = 4.0,
     ) -> tuple[CorrectionResult, AttemptMetric]:
         """Exécute UNE tentative stricte OpenAI-compat SSE (pour HybridRouter)."""
         model_name = (mode_cfg.model or "").strip()
@@ -232,7 +232,7 @@ class OpenAICompatibleEngine:
         mode_cfg: ModeConfig,
         system_prompt: str,
         timeout_s: Optional[float] = None,
-        ttft_timeout_s: float = 4.5,
+        ttft_timeout_s: float = 4.0,
     ) -> CorrectionResult:
         model_name = (mode_cfg.model or "").strip()
         if not model_name:

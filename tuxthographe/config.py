@@ -534,7 +534,7 @@ class AppConfig:
     provider_api_keys: dict[str, str] = field(default_factory=dict)
     provider_api_key_pools: dict[str, list[str]] = field(default_factory=dict)
     openai_base_url: str = "https://api.openai.com/v1"
-    ttft_timeout_s: float = 4.5
+    ttft_timeout_s: float = 4.0
     routing_policy: str = "auto"
     auto_provider_fallback: bool = True
     provider_fallback_order: list[str] = field(default_factory=lambda: list(PROVIDER_ORDER))
@@ -582,7 +582,7 @@ class AppConfig:
         try:
             self.ttft_timeout_s = max(2.0, min(30.0, float(self.ttft_timeout_s)))
         except (TypeError, ValueError):
-            self.ttft_timeout_s = 4.5
+            self.ttft_timeout_s = 4.0
         if self.routing_policy not in {"auto", "private_strict", "local_first", "cloud_first"}:
             self.routing_policy = "auto"
         self.provider_fallback_order = _normalize_fallback_order(self.provider_fallback_order)
@@ -891,9 +891,9 @@ class AppConfig:
             decrypted_legacy_key = decrypted_keys["gemini"]
 
         try:
-            ttft_timeout_s = max(2.0, min(30.0, float(data.get("ttft_timeout_s", 4.5))))
+            ttft_timeout_s = max(2.0, min(30.0, float(data.get("ttft_timeout_s", 4.0))))
         except (TypeError, ValueError):
-            ttft_timeout_s = 4.5
+            ttft_timeout_s = 4.0
         routing_policy = str(data.get("routing_policy", "auto") or "auto").strip().lower()
         if routing_policy not in {"auto", "private_strict", "local_first", "cloud_first"}:
             routing_policy = "auto"

@@ -527,7 +527,7 @@ class TelemetryManager:
         cfg_summary = {
             "active_provider": config.active_provider,
             "openai_base_url": config.openai_base_url,
-            "ttft_timeout_s": getattr(config, "ttft_timeout_s", 4.5),
+            "ttft_timeout_s": getattr(config, "ttft_timeout_s", 4.0),
             "routing_policy": getattr(config, "routing_policy", "auto"),
             "auto_provider_fallback": bool(getattr(config, "auto_provider_fallback", True)),
             "privacy_blacklist_enabled": bool(getattr(config, "privacy_blacklist_enabled", True)),
@@ -567,7 +567,7 @@ class TelemetryManager:
             "accessible_diff_markers": config.accessible_diff_markers,
             "reduced_motion": config.reduced_motion,
             "stored_api_keys_present": stored_keys,
-            "stored_api_key_counts": stored_key_counts,
+            "stored_key_counts": stored_key_counts,
             "env_api_keys_present": env_keys,
             "profiles": [
                 {"id": p.id, "label": p.label, "keywords_count": len(p.keywords)}

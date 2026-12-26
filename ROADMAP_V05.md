@@ -86,7 +86,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | Palier | Titre | Statut | Internet estimé* | Modèle conseillé |
 | :---: | :--- | :---: | :---: | :--- |
 | **0** | Base propre, Logo Tux Professeur, Audit GitHub & CI Release | `[x] Validé & affiné` | ~10–30 Mo | Helium (High) / Orchestrator |
-| **1** | Cœur Réseau Ultra-Rapide, Multi-Clés, Routage & Correctifs Traces PC | `[~] Codé — en attente de réponses` | ~30–100 Mo | Orchestrator (Neon High) |
+| **1** | Cœur Réseau Ultra-Rapide, Multi-Clés, Routage & Correctifs Traces PC | `[x] Validé & affiné` | ~30–100 Mo | Orchestrator (Neon High) |
 | **2** | Style Humain Naturel & Anti-Détection IA (Socle + Tests + 2 Voies) | `[ ] À faire` | ~15–40 Mo | Orchestrator (Neon High) |
 | **3** | Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (PC) | `[ ] À faire` | ~60–150 Mo *(+1,2–2,5 Go si test réel GGUF)* | Orchestrator (Neon High) |
 | **4** | Auto-MAJ GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (PC) | `[ ] À faire` | ~30–80 Mo | Orchestrator (Neon High) |
@@ -143,14 +143,14 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 ---
 
 ### PALIER 1 — Cœur Réseau Ultra-Rapide, Pool Multi-Clés, Routage & Correctifs Traces PC
-- **Statut :** `[~] Codé — en attente de réponses`
-- **Branche cible :** `v05/p1-core-routing-latency` *(Git interdit `v0.5/*` car la branche `v0.5` existe déjà)*
+- **Statut :** `[x] Validé & affiné`
+- **Branche cible :** `v05/p1-core-routing-latency` → intégrée dans **`v0.5`** *(Git interdit `v0.5/*` car la branche `v0.5` existe déjà)*
 
 #### Ce qui est à faire
 - [x] **1.1** **Découpage modulaire du cœur Desktop** (`tuxthographe/core/` et `tuxthographe/engines/`), tout en gardant des ré-exports/façades rétrocompatibles pour `controller.py`, `TuxthographeController(gemini_engine=..., ops_module=...)` et tous les tests v0.3/v0.4.
 - [x] **1.2** **Transport HTTP/2 unifié ultra-rapide (`http_transport.py`)** :
   - Utiliser `httpx[http2]` (`httpx 0.29.0` + `h2 4.4.1`) avec pool keep-alive persistant + pré-chauffe TLS asynchrone au démarrage.
-  - **Streaming SSE + timeout sur le premier token (TTFT = 4,5 s par défaut)** et **0 retry caché** (abandon de l'appel bloquant du SDK `google-genai` qui faisait grimper les `503`/`504` à 22–65 s !).
+  - **Streaming SSE + timeout sur le premier token (TTFT = 4,0 s par défaut)** et **0 retry caché** (abandon de l'appel bloquant du SDK `google-genai` qui faisait grimper les `503`/`504` à 22–65 s !).
   - Si un serveur sature (`503`/`504` ou 0 octet reçu avant le TTFT) → bascule **quasi instantanée** (< 500 ms sur `503`), alors qu'un texte long qui streame normalement va jusqu'au bout sans couper.
 - [x] **1.3** **Pool multi-clés API (`key_pool.py`)** :
   - Support d'une **liste ordonnée de plusieurs clés par fournisseur** (chiffrées DPAPI Windows / Keyring ou `0600` Linux), 100 % rétrocompatible avec `AppConfig.api_key` ↔ `provider_api_keys["gemini"]` ↔ `provider_api_key_pools["gemini"]`.
@@ -158,7 +158,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
   - **Rotation automatique sur quota (`429` / `resource_exhausted` / `insufficient_quota`)** : distinction entre cooldown court (`60 s` pour limite/minute RPM) et cooldown long (`3 600 s` pour limite journalière `PerDay`), passage immédiat à la clé suivante, puis au modèle de secours, puis au fournisseur de secours (ou moteur local).
 - [x] **1.4** **Moteur de routage hybride unifié (`routing.py`) & Liste noire Confidentialité** :
   - Ordre de priorité inviolable : **Liste noire Confidentialité** > Politique utilisateur (*Automatique / Privé strict / Local prioritaire / Cloud prioritaire*) > État réseau > Batterie > Cascade (Clés → Modèles → Fournisseurs → Repli).
-  - **Liste noire « Hors-ligne strict »** (apps + mots-clés de titres/URLs de fenêtres, pré-remplie modifiable : `keepassxc`, `bitwarden`, `1password`, `signal`, `impots.gouv`, `ameli`, `banque`, `doctolib`, etc., **coffres web inclus**) : **0 requête réseau garantie** ; si aucun moteur local dispo, blocage propre avec message clair `TUX-PRIV-BLOCK`.
+  - **Liste noire « Hors-ligne strict »** (apps + mots-clés de titres/URLs de fenêtres, **vide par défaut** selon `Q1.3` — l'utilisateur remplit ou active les suggestions `SUGGESTED_PRIVACY_BLACKLIST_*` en opt-in : `keepassxc`, `bitwarden`, `1password`, `signal`, `impots.gouv`, `ameli`, `banque`, `doctolib`, etc., **coffres web inclus**) : **0 requête réseau garantie** ; si aucun moteur local dispo, blocage propre avec message clair `TUX-PRIV-BLOCK` proposant l'installation de la correction hors-ligne (15 Mo).
   - Enregistrement des métriques détaillées par tentative (modèle, index clé, HTTP, TTFT, latence) pour le schéma bug report v2.
 - [x] **1.5** **Catalogue d'erreurs clair (`error_catalog.py`)** :
   - Codes stables (`TUX-API-401`, `TUX-API-402`, `TUX-API-404`, `TUX-API-429`, `TUX-API-503`, `TUX-API-TIMEOUT`, `TUX-API-KEY-MISSING`, `TUX-API-EMPTY`, `TUX-NET-OFF`, `TUX-NET-DNS`, `TUX-PRIV-BLOCK`, `TUX-OS-ADMIN`, `TUX-UIA-BLOCK`, `TUX-LOC-OOM`, `TUX-LOC-UNAVAIL`, `TUX-UNKNOWN`) traduits en français simple sans jargon + 1 à 2 actions directes recommandées.
@@ -168,7 +168,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
   - Prompts système par défaut compactés (`V03_DEFAULT_*` conservés pour migration sans écraser les prompts perso) et sécurisation des textes très longs (streaming SSE en priorité ; chunking par paragraphes entiers `\n\n` uniquement en ultime secours sur la *correction rapide* > 6 000 caractères).
 
 #### Techniques sûres vs Pièges évités
-- **Piège évité #1 (Latence 65 s) :** Garder le SDK `google-genai` avec ses retries `tenacity` cachés. → **Meilleure technique :** `httpx[http2]` + SSE + timeout TTFT 4,5 s + `retries=0`.
+- **Piège évité #1 (Latence 65 s) :** Garder le SDK `google-genai` avec ses retries `tenacity` cachés. → **Meilleure technique :** `httpx[http2]` + SSE + timeout TTFT 4,0 s + `retries=0`.
 - **Piège évité #2 (Chunking systématique) :** Couper les textes longs en morceaux pour la reformulation casse les pronoms, les accords et le fil logique. → **Meilleure technique :** Streaming SSE (pas de coupure) + chunking uniquement en dernier recours sur la correction rapide très longue (> 6 000 car.) par paragraphes complets.
 - **Piège évité #3 (UIA `50033` global) :** Autoriser `Pane (50033)` partout déclencherait `Ctrl+A` sur l'explorateur Windows ou une page web entière. → **Meilleure technique :** Règle chirurgicale par profil `chat`/`ai_prompt` + garde-fous taille.
 - **Piège évité #4 (Coffres de mots de passe dans le navigateur) :** Test automatisé a attrapé `https://vault.bitwarden.com` dans `chrome.exe` qui passait si `bitwarden` n'était que dans `blacklist_apps`. → **Corrigé :** noms/domaines de gestionnaires de mots de passe ajoutés aussi à `DEFAULT_PRIVACY_BLACKLIST_KEYWORDS`.
@@ -582,3 +582,4 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | 2026-12-26 | Palier 0 — Prompts 2 & 3 (affinage & verrouillage, branche `v0.5`) | Passage en `0.5.0-dev` / `0.5.0-android-dev`, triggers CI `v0.5` & `v0.5/*`, script `setup_release_keystore.ps1` + `docs/GUIDE_KEYSTORE_ANDROID.md`, création branche d'intégration `v0.5`, préférence `ask_question` actée | Palier 0 marqué `[x] Validé & affiné` après passage de 100 % des tests autonomes Python, CLI et Android ; `main` préservée intacte sur `v0.4.0`. Prêt pour `go palier 1`. |
 | 2026-12-26 | Palier 1 — Prompt 1 (`go palier 1`, branche `v05/p1-core-routing-latency`) | Création `tuxthographe/core/` (`error_catalog`, `http_transport`, `key_pool`, `privacy`, `uia_rules`, `routing`) & `tuxthographe/engines/` (`base`, `gemini`, `claude`, `openai_compat`, `registry`), façades rétrocompatibles, `httpx[http2]` dans `requirements.txt`/`flake.nix`/`shell.nix`, pools multi-clés DPAPI, `PROFILES_SCHEMA_VERSION = 3` (`mail_pro`), prompts compactés, UIA `50033` chirurgical, télémétrie enrichie, 9 nouveaux tests Palier 1 | Note branche : Git interdit `v0.5/*` lorsque la branche `v0.5` existe → branche `v05/p1-core-routing-latency`. Deux bugs réels attrapés et corrigés par les tests : `openai_compatible` compté disponible sans clé ni URL locale, et coffres web (`vault.bitwarden.com`) absents des mots-clés liste noire. Tests Python **103/103 OK** + CLI `--version`/`--diagnose` OK. Questions `Q1.1` à `Q1.6` prêtes. |
 | 2026-12-26 | Palier 1 — Prompt 2 (réponses rapides enregistrées) | Consignation `Q1.1` à `Q1.6` dans `ROADMAP_V05.md` | Choix clés : TTFT `4,0 s`, bascule inter-fournisseurs active par défaut, liste noire **vide par défaut** (à remplir par l'utilisateur), invitation à installer hors-ligne (15 Mo) sur `TUX-PRIV-BLOCK`, cooldowns `60 s`/`1 h`, liste UIA `50033` validée. Prêt pour `go affinage`. |
+| 2026-12-26 | Palier 1 — Prompt 3 (`go` / affinage & clôture, intégré dans `v0.5`) | Passage `ttft_timeout_s = 4.0`, `DEFAULT_PRIVACY_BLACKLIST_* = []` (+ `SUGGESTED_PRIVACY_BLACKLIST_*` opt-in), champ `stored_key_counts` en entiers dans `--diagnose`, tests Palier 1 mis à jour, fusion `--ff-only` dans `v0.5` | Palier 1 marqué `[x] Validé & affiné` après **103/103 tests Python OK** + CLI `--version`/`--diagnose` OK (`ttft_timeout_s: 4.0`, `privacy_blacklist_count: 0`, `stored_key_counts` entiers, 0 secret). `main` reste intacte sur `v0.4.0`. Prêt pour `go palier 2`. |

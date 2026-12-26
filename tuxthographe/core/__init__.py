@@ -23,6 +23,8 @@ from tuxthographe.core.key_pool import KeyPoolManager, classify_quota_kind, key_
 from tuxthographe.core.privacy import (
     DEFAULT_PRIVACY_BLACKLIST_APPS,
     DEFAULT_PRIVACY_BLACKLIST_KEYWORDS,
+    SUGGESTED_PRIVACY_BLACKLIST_APPS,
+    SUGGESTED_PRIVACY_BLACKLIST_KEYWORDS,
     PrivacyCheckResult,
     evaluate_privacy_blacklist,
     is_local_openai_url,
@@ -56,6 +58,8 @@ __all__ = [
     "PrivacyCheckResult",
     "ROUTING_POLICIES",
     "SSEEvent",
+    "SUGGESTED_PRIVACY_BLACKLIST_APPS",
+    "SUGGESTED_PRIVACY_BLACKLIST_KEYWORDS",
     "StreamResponse",
     "TTFTTimeoutError",
     "TransportNetworkError",

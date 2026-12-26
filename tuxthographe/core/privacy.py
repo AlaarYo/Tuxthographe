@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Iterable, Optional
 from urllib.parse import urlparse
 
-DEFAULT_PRIVACY_BLACKLIST_APPS: list[str] = [
+SUGGESTED_PRIVACY_BLACKLIST_APPS: list[str] = [
     "keepass",
     "keepassxc",
     "bitwarden",
@@ -20,7 +20,7 @@ DEFAULT_PRIVACY_BLACKLIST_APPS: list[str] = [
     "kleopatra",
 ]
 
-DEFAULT_PRIVACY_BLACKLIST_KEYWORDS: list[str] = [
+SUGGESTED_PRIVACY_BLACKLIST_KEYWORDS: list[str] = [
     "impots.gouv",
     "ameli",
     "doctolib",
@@ -48,6 +48,11 @@ DEFAULT_PRIVACY_BLACKLIST_KEYWORDS: list[str] = [
     "protonpass",
     "pass.proton",
 ]
+
+# Vide par défaut (décision v0.5 Q1.3) : l'utilisateur remplit librement sa liste noire
+# ou applique les suggestions ci-dessus en opt-in depuis Réglages.
+DEFAULT_PRIVACY_BLACKLIST_APPS: list[str] = []
+DEFAULT_PRIVACY_BLACKLIST_KEYWORDS: list[str] = []
 
 
 @dataclass(frozen=True)

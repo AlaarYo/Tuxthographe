@@ -678,7 +678,7 @@ class HybridRouter:
     ) -> CorrectionResult:
         """Exécute la requête en appliquant l'ordre de priorité inviolable v0.5."""
         eff_timeout = float(timeout_s if timeout_s is not None else config.get_timeout_s(mode_cfg.name))
-        ttft_timeout = float(getattr(config, "ttft_timeout_s", 4.5))
+        ttft_timeout = float(getattr(config, "ttft_timeout_s", 4.0))
         policy = str(getattr(config, "routing_policy", "auto") or "auto").strip().lower()
         if policy not in ROUTING_POLICIES:
             policy = "auto"

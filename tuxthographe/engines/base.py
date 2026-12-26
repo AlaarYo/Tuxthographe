@@ -32,7 +32,7 @@ class LLMEngineProtocol(Protocol):
         api_key: str = "",
         key_index: int = 0,
         timeout_s: float = 35.0,
-        ttft_timeout_s: float = 4.5,
+        ttft_timeout_s: float = 4.0,
     ) -> tuple[CorrectionResult, AttemptMetric]:
         ...
 

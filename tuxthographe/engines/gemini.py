@@ -621,7 +621,7 @@ class GeminiEngine:
         api_key: str = "",
         key_index: int = 0,
         timeout_s: float = 35.0,
-        ttft_timeout_s: float = 4.5,
+        ttft_timeout_s: float = 4.0,
     ) -> tuple[CorrectionResult, AttemptMetric]:
         """Exécute UNE tentative stricte (pour orchestration fine par HybridRouter)."""
         # Si un client SDK mocké est injecté, délègue à ce chemin
@@ -966,7 +966,7 @@ class GeminiEngine:
         mode_cfg: ModeConfig,
         system_prompt: str,
         effective_timeout: float,
-        ttft_timeout_s: float = 4.5,
+        ttft_timeout_s: float = 4.0,
     ) -> CorrectionResult:
         model_name = (mode_cfg.model or "").strip()
         attempt_models, direct_note = self.get_attempt_models(model_name, mode_cfg.name)
@@ -1027,7 +1027,7 @@ class GeminiEngine:
         mode_cfg: ModeConfig,
         system_prompt: str,
         timeout_s: Optional[float] = None,
-        ttft_timeout_s: float = 4.5,
+        ttft_timeout_s: float = 4.0,
     ) -> CorrectionResult:
         """Envoie le texte encapsulé dans <texte>...</texte> à Gemini (SSE HTTP/2 par défaut)."""
         model_name = (mode_cfg.model or "").strip()
