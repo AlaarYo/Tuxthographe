@@ -1918,6 +1918,7 @@ parser.add_argument("--cache-reuse", type=int, default=0)
 parser.add_argument("--no-webui", action="store_true")
 parser.add_argument("--spec-type", default="")
 parser.add_argument("--fail-ngram", action="store_true")
+parser.add_argument("--fail-vulkan", action="store_true")
 parser.add_argument("--fail-oom", action="store_true")
 args = parser.parse_args()
 
@@ -1925,6 +1926,10 @@ if args.fail_oom:
     sys.stderr.write("error: out of memory allocating KV cache\n")
     sys.stderr.flush()
     sys.exit(2)
+if args.fail_vulkan and args.ngl > 0:
+    sys.stderr.write("error: vulkan device error\n")
+    sys.stderr.flush()
+    sys.exit(3)
 if args.fail_ngram and args.spec_type:
     sys.stderr.write("error: unknown argument --spec-type\n")
     sys.stderr.flush()
@@ -2060,6 +2065,24 @@ srv.serve_forever()
             finally:
                 rt_fb.stop()
 
+            # Vérifie repli auto Vulkan -> CPU (-ngl 0)
+            rt_vk = LocalLlamaRuntime(
+                idle_unload_s=10.0,
+                startup_timeout_s=10.0,
+                command_builder=lambda b, m, p, tok, th, ng, use_n: _build_cmd(b, m, p, tok, th, ng, use_n) + ["--fail-vulkan"],
+            )
+            try:
+                base_url, tok = rt_vk.ensure_started(srv_script, fake_model, threads=2, gpu_layers=99)
+                self.assertTrue(base_url.startswith("http://127.0.0.1:"))
+                self.assertTrue(tok)
+                self.assertTrue(rt_vk.is_running)
+                self.assertTrue(rt_vk._used_cpu_fallback)
+                vk_proc = rt_vk._proc
+                self.assertIsNotNone(vk_proc)
+            finally:
+                rt_vk.stop()
+            self.assertIsNotNone(vk_proc.poll())
+
             # Vérifie classification TUX-LOC-OOM
             rt_oom = LocalLlamaRuntime(
                 idle_unload_s=10.0,
@@ -2107,6 +2130,7 @@ srv.serve_forever()
             local_models_dir=r"D:\MesModeles\Tux",
             local_idle_unload_s=600,
             battery_saver_enabled=True,
+            battery_saver_os_only=False,
             battery_saver_threshold_pct=25,
             battery_saver_fallback="grammalecte",
             allow_metered_downloads=True,
@@ -2114,10 +2138,12 @@ srv.serve_forever()
         exported = export_portable_config(cfg)
         self.assertEqual(exported["local_models_dir"], "")
         fresh = AppConfig(local_models_dir=r"C:\LocalPC\models")
+        self.assertTrue(fresh.battery_saver_os_only)
         imported, _ignored = import_portable_config(fresh, exported)
         self.assertEqual(imported.local_models_dir, r"C:\LocalPC\models")
         self.assertEqual(imported.local_tier_override, "puissant")
         self.assertEqual(imported.local_idle_unload_s, 600)
+        self.assertFalse(imported.battery_saver_os_only)
         self.assertEqual(imported.battery_saver_threshold_pct, 25)
         self.assertEqual(imported.battery_saver_fallback, "grammalecte")
         self.assertTrue(imported.allow_metered_downloads)
@@ -2166,6 +2192,7 @@ srv.serve_forever()
             active_provider="gemini",
             routing_policy="local_first",
             battery_saver_enabled=True,
+            battery_saver_os_only=True,
             battery_saver_threshold_pct=20,
             battery_saver_fallback="cloud",
             privacy_blacklist_enabled=True,
@@ -2173,32 +2200,50 @@ srv.serve_forever()
         )
         low_cfg.set_provider_api_keys("gemini", ["AIzaBatKey1234567890"])
         reg = LLMEngineRegistry(low_cfg, gemini_engine=_FakeCloud())  # type: ignore[arg-type]
+
+        # Q3.2 défaut (battery_saver_os_only=True) : 15 % débranché SANS mode économie OS -> reste sur IA locale
+        bat_state = {"present": True, "percent": 15, "plugged": False, "power_saver": False}
         router = HybridRouter(
             registry=reg,
             local_engines={"local_llm": _FakeLocalLLM(), "grammalecte": _FakeGram()},
-            battery_probe=lambda: {"present": True, "percent": 15, "plugged": False, "power_saver": False},
+            battery_probe=lambda: dict(bat_state),
         )
+        res_no_os_saver = router.process_text("bonjour", low_cfg.fast_mode, "sys", low_cfg)
+        self.assertEqual(res_no_os_saver.provider, "local_llm")
+        self.assertEqual(local_llm_calls["n"], 1)
+        self.assertEqual(cloud_calls["n"], 0)
 
-        # Batterie faible + local_first + fallback cloud -> bascule Cloud avec note (0 LLM local)
+        # Mode économie OS activé + local_first + fallback cloud -> bascule Cloud avec note (0 LLM local)
+        bat_state["power_saver"] = True
         res_bat_cloud = router.process_text("bonjour", low_cfg.fast_mode, "sys", low_cfg)
         self.assertEqual(res_bat_cloud.provider, "gemini")
         self.assertIn("économie batterie", res_bat_cloud.fallback_note.lower())
-        self.assertEqual(local_llm_calls["n"], 0)
+        self.assertEqual(local_llm_calls["n"], 1)
         self.assertEqual(cloud_calls["n"], 1)
 
-        # Batterie faible + LISTE NOIRE -> JAMAIS Cloud ! Privilégie Grammalecte
+        # Mode économie OS + LISTE NOIRE -> JAMAIS Cloud ! Privilégie Grammalecte
         res_priv = router.process_text("secret", low_cfg.fast_mode, "sys", low_cfg, exe_name="keepassxc.exe")
         self.assertEqual(res_priv.provider, "grammalecte")
         self.assertEqual(res_priv.engine_kind, "classic_no_ai")
         self.assertEqual(cloud_calls["n"], 1)
         self.assertEqual(gram_calls["n"], 1)
 
-        # Batterie faible + battery_saver_fallback="grammalecte" -> Grammalecte
+        # Mode économie OS + battery_saver_fallback="grammalecte" -> Grammalecte
         low_cfg.battery_saver_fallback = "grammalecte"
         res_bat_gram = router.process_text("bonjour", low_cfg.fast_mode, "sys", low_cfg)
         self.assertEqual(res_bat_gram.provider, "grammalecte")
         self.assertEqual(cloud_calls["n"], 1)
         self.assertEqual(gram_calls["n"], 2)
+
+        # Mode avancé (battery_saver_os_only=False) + 15 % débranché sans mode économie OS -> déclenche bascule
+        bat_state["power_saver"] = False
+        low_cfg.battery_saver_os_only = False
+        low_cfg.battery_saver_fallback = "cloud"
+        res_pct_saver = router.process_text("bonjour", low_cfg.fast_mode, "sys", low_cfg)
+        self.assertEqual(res_pct_saver.provider, "gemini")
+        self.assertIn("économie batterie", res_pct_saver.fallback_note.lower())
+        self.assertEqual(cloud_calls["n"], 2)
+        self.assertEqual(local_llm_calls["n"], 1)
 
         # Texte long >= 200 car. + private_strict + Grammalecte seul -> 0 SURGICAL_FALLBACK, 0 Cloud
         gram_only_router = HybridRouter(
@@ -2209,7 +2254,7 @@ srv.serve_forever()
         long_text = "Les enfant joue dans le jardin. " * 10
         res_long = gram_only_router.process_text(long_text, strict_cfg.fast_mode, "sys", strict_cfg)
         self.assertEqual(res_long.engine_kind, "classic_no_ai")
-        self.assertEqual(cloud_calls["n"], 1)
+        self.assertEqual(cloud_calls["n"], 2)
         self.assertFalse(any(a.get("error_code") == "SURGICAL_FALLBACK" for a in res_long.attempts))
 
         # Liste noire sans aucun moteur disponible -> TUX-PRIV-BLOCK (0 Cloud)
@@ -2217,7 +2262,7 @@ srv.serve_forever()
         with self.assertRaises(TuxCatalogError) as ctx_blk:
             empty_router.process_text("secret", low_cfg.fast_mode, "sys", low_cfg, exe_name="keepassxc.exe")
         self.assertEqual(ctx_blk.exception.code, "TUX-PRIV-BLOCK")
-        self.assertEqual(cloud_calls["n"], 1)
+        self.assertEqual(cloud_calls["n"], 2)
 
 
 if __name__ == "__main__":

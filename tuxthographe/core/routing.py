@@ -346,12 +346,15 @@ class HybridRouter:
     def _is_battery_saving(self, config=None) -> bool:
         if config is not None and not bool(getattr(config, "battery_saver_enabled", True)):
             return False
+        os_only = bool(getattr(config, "battery_saver_os_only", True)) if config is not None else True
         threshold = int(getattr(config, "battery_saver_threshold_pct", 20) if config is not None else 20)
         if callable(self.battery_probe):
             try:
                 info = self.battery_probe() or {}
                 if bool(info.get("power_saver")):
                     return True
+                if os_only:
+                    return False
                 pct = info.get("percent")
                 plugged = info.get("plugged")
                 if pct is not None and plugged is False and int(pct) <= threshold:

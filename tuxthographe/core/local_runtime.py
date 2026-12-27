@@ -413,6 +413,7 @@ class LocalLlamaRuntime:
         self._idle_timer: Optional[threading.Timer] = None
         self._stderr_tail: list[str] = []
         self._stderr_thread: Optional[threading.Thread] = None
+        self._used_cpu_fallback: bool = False
 
         atexit.register(_atexit_stop_runtime, weakref.ref(self))
 
@@ -637,11 +638,24 @@ class LocalLlamaRuntime:
             except Exception:
                 pass
 
+        self._used_cpu_fallback = False
         ok, err_text = self._spawn_once(server_binary, model_path, threads, gpu_layers, use_ngram_mod=True)
         if not ok:
             low = (err_text or "").lower()
             if any(m in low for m in _NGRAM_UNSUPPORTED_MARKERS):
                 ok, err_text = self._spawn_once(server_binary, model_path, threads, gpu_layers, use_ngram_mod=False)
+
+        # Q3.6 : Repli automatique Vulkan -> CPU (-ngl 0) si le démarrage GPU échoue
+        if not ok and gpu_layers > 0:
+            ok, cpu_err = self._spawn_once(server_binary, model_path, threads, 0, use_ngram_mod=True)
+            if not ok:
+                low_cpu = (cpu_err or "").lower()
+                if any(m in low_cpu for m in _NGRAM_UNSUPPORTED_MARKERS):
+                    ok, cpu_err = self._spawn_once(server_binary, model_path, threads, 0, use_ngram_mod=False)
+            if ok:
+                self._used_cpu_fallback = True
+            else:
+                err_text = cpu_err or err_text
 
         if not ok:
             low = (err_text or "").lower()

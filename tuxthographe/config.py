@@ -603,6 +603,7 @@ class AppConfig:
     local_idle_unload_s: int = 300
     local_grammalecte_enabled: bool = True
     battery_saver_enabled: bool = True
+    battery_saver_os_only: bool = True
     battery_saver_threshold_pct: int = 20
     battery_saver_fallback: str = "cloud"
     allow_metered_downloads: bool = False
@@ -1130,6 +1131,7 @@ class AppConfig:
             else 300,
             local_grammalecte_enabled=bool(data.get("local_grammalecte_enabled", True)),
             battery_saver_enabled=bool(data.get("battery_saver_enabled", True)),
+            battery_saver_os_only=bool(data.get("battery_saver_os_only", True)),
             battery_saver_threshold_pct=int(data.get("battery_saver_threshold_pct", 20))
             if not isinstance(data.get("battery_saver_threshold_pct", 20), bool)
             else 20,
@@ -1251,6 +1253,7 @@ def import_portable_config(current: AppConfig, raw_data: dict[str, Any]) -> tupl
         "local_idle_unload_s",
         "local_grammalecte_enabled",
         "battery_saver_enabled",
+        "battery_saver_os_only",
         "battery_saver_threshold_pct",
         "battery_saver_fallback",
         "allow_metered_downloads",

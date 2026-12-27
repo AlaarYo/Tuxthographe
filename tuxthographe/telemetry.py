@@ -581,6 +581,7 @@ class TelemetryManager:
             "local_idle_unload_s": int(getattr(config, "local_idle_unload_s", 300)),
             "local_grammalecte_enabled": bool(getattr(config, "local_grammalecte_enabled", True)),
             "battery_saver_enabled": bool(getattr(config, "battery_saver_enabled", True)),
+            "battery_saver_os_only": bool(getattr(config, "battery_saver_os_only", True)),
             "battery_saver_threshold_pct": int(getattr(config, "battery_saver_threshold_pct", 20)),
             "battery_saver_fallback": str(getattr(config, "battery_saver_fallback", "cloud")),
             "allow_metered_downloads": bool(getattr(config, "allow_metered_downloads", False)),
