@@ -56,7 +56,12 @@ from tuxthographe.theme import (
 )
 from tuxthographe.toast import StatusToast
 from tuxthographe.tray_icon import TrayManager
-from tuxthographe.updater import get_install_status, launch_updater
+from tuxthographe.updater import (
+    GitHubUpdateChecker,
+    UpdateCheckResult,
+    get_install_status,
+    launch_updater,
+)
 
 parse_hotkey = platform_ops.parse_hotkey
 get_live_modifiers = platform_ops.get_live_modifiers
@@ -208,6 +213,7 @@ class TuxthographeApp:
         ui_queue: "queue.Queue[tuple[str, object]]",
         start_minimized: bool = False,
         enable_tray: bool = True,
+        crash_guard: Optional[object] = None,
     ) -> None:
         self.config = config
         self._draft_config = copy.deepcopy(config)
@@ -215,6 +221,9 @@ class TuxthographeApp:
         self.ui_queue = ui_queue
         self._start_minimized = start_minimized
         self._enable_tray = enable_tray
+        self._crash_guard = crash_guard
+        self._update_cancel_event = threading.Event()
+        self._available_update: Optional[UpdateCheckResult] = None
         self._destroyed = False
 
         self._palette: ThemePalette = resolve_theme_palette(config.theme_mode)
@@ -261,6 +270,11 @@ class TuxthographeApp:
         self.root.configure(fg_color=self._palette.window_bg)
         self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
         _apply_window_icon(self.root, self._ico_path)
+        if self._crash_guard is not None and hasattr(self._crash_guard, "attach_tk"):
+            try:
+                self._crash_guard.attach_tk(self.root)
+            except Exception:
+                pass
 
         tux_img = create_tux_icon(state="ready", size=96, show_status_dot=False)
         self._header_logo = ctk.CTkImage(light_image=tux_img, dark_image=tux_img, size=(30, 30))
@@ -306,6 +320,18 @@ class TuxthographeApp:
             self._show_hotkey_warning(hk_errors)
 
         self.root.after(50, self._poll_queue)
+        if self.config.auto_check_updates and getattr(self.controller, "_is_real_ops", False):
+            checker = GitHubUpdateChecker(
+                interval_hours=int(getattr(self.config, "update_check_interval_hours", 12)),
+                network_probe=getattr(self.controller, "network_probe", None),
+            )
+            checker.schedule_startup_check(
+                delay_s=5.0,
+                current_version=__version__,
+                ignored_version=str(getattr(self.config, "ignored_update_version", "") or ""),
+                on_result=lambda res: self.ui_queue.put(("update_available", res)) if res.update_available else None,
+                cancel_event=self._update_cancel_event,
+            )
 
     # ─── Utilitaires style & dirty tracking ──────────────────────────────────
 
@@ -2963,6 +2989,18 @@ class TuxthographeApp:
         except queue.Empty:
             pass
         self.root.after(50, self._poll_queue)
+        if self.config.auto_check_updates and getattr(self.controller, "_is_real_ops", False):
+            checker = GitHubUpdateChecker(
+                interval_hours=int(getattr(self.config, "update_check_interval_hours", 12)),
+                network_probe=getattr(self.controller, "network_probe", None),
+            )
+            checker.schedule_startup_check(
+                delay_s=5.0,
+                current_version=__version__,
+                ignored_version=str(getattr(self.config, "ignored_update_version", "") or ""),
+                on_result=lambda res: self.ui_queue.put(("update_available", res)) if res.update_available else None,
+                cancel_event=self._update_cancel_event,
+            )
 
     def _handle_ui_event(self, kind: str, payload: object) -> None:
         if kind == "toast" and isinstance(payload, tuple):
@@ -3035,6 +3073,12 @@ class TuxthographeApp:
                 text=f"✓ {res.model} · {res.latency_ms} ms · {tok}{note}",
                 text_color=self._palette.success_text,
             )
+        elif kind == "update_available" and isinstance(payload, UpdateCheckResult):
+            self._available_update = payload
+            msg = f"Mise à jour {payload.latest_version} disponible (actuelle : {__version__})."
+            self._set_status(msg, "info")
+            if self.config.show_toast:
+                self.toast.show(msg, "info", 4200)
         elif kind == "sandbox_error":
             self._sandbox_fast_btn.configure(state="normal")
             self._sandbox_ref_btn.configure(state="normal")
@@ -3073,6 +3117,7 @@ class TuxthographeApp:
             if ans is True:
                 self._on_save_and_apply()
         self._destroyed = True
+        self._update_cancel_event.set()
         if self._recording_hotkey_for is not None:
             try:
                 self.root.unbind("<KeyPress>")

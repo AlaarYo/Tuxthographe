@@ -49,8 +49,12 @@ _SECRET_TEXT_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{8,}\b"),
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}\b"),
+    re.compile(r"\bgsk_[0-9A-Za-z_\-]{16,}\b"),
     re.compile(r"\bAQ\.[0-9A-Za-z_\-]{16,}\b"),
+    re.compile(r"\bghp_[0-9A-Za-z]{20,}\b"),
+    re.compile(r"\bgithub_pat_[0-9A-Za-z_]{20,}\b"),
     re.compile(r"\bdpapi:[A-Za-z0-9+/=]{12,}"),
+    re.compile(r"Bearer\s+[A-Za-z0-9._\-]{12,}", re.IGNORECASE),
 ]
 
 _MAX_PERSISTED_TRACES = 500
@@ -586,6 +590,12 @@ class TelemetryManager:
             "battery_saver_threshold_pct": int(getattr(config, "battery_saver_threshold_pct", 20)),
             "battery_saver_fallback": str(getattr(config, "battery_saver_fallback", "cloud")),
             "allow_metered_downloads": bool(getattr(config, "allow_metered_downloads", False)),
+            "auto_check_updates": bool(getattr(config, "auto_check_updates", True)),
+            "update_check_interval_hours": int(getattr(config, "update_check_interval_hours", 12)),
+            "bug_report_worker_configured": bool(
+                str(getattr(config, "bug_report_worker_url", "") or "").strip()
+                or os.environ.get("TUXTHOGRAPHE_REPORTS_URL", "").strip()
+            ),
             "stored_api_keys_present": stored_keys,
             "stored_key_counts": stored_key_counts,
             "env_api_keys_present": env_keys,

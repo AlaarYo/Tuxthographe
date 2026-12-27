@@ -14,6 +14,7 @@ from tkinter import messagebox
 from tuxthographe import __version__, platform_ops
 from tuxthographe.config import get_config_path, load_config, save_config
 from tuxthographe.controller import TuxthographeController
+from tuxthographe.core.crash_guard import CrashGuard, record_breadcrumb
 from tuxthographe.telemetry import TelemetryManager
 from tuxthographe.ui import TuxthographeApp
 
@@ -136,9 +137,21 @@ def main() -> int:
         _notify_already_running()
         return 0
 
+    crash_guard: CrashGuard | None = None
     try:
         ui_queue: "queue.Queue[tuple[str, object]]" = queue.Queue()
         controller = TuxthographeController(config=config, ui_queue=ui_queue)
+        crash_guard = CrashGuard(
+            config_provider=lambda: config,
+            extra_secrets_provider=lambda: [
+                k
+                for p in ("gemini", "claude", "openai_compatible")
+                for k in config.get_effective_api_keys(p)
+            ],
+            ops_module=platform_ops.get_platform_ops(),
+        )
+        crash_guard.install()
+        record_breadcrumb("app_start", f"version={__version__}")
 
         if hasattr(mutex, "start_server"):
             mutex.start_server(controller.trigger_external_action)
@@ -149,6 +162,7 @@ def main() -> int:
             ui_queue=ui_queue,
             start_minimized=args.minimized and not args.feedback,
             enable_tray=True,
+            crash_guard=crash_guard,
         )
 
         if args.feedback:
@@ -159,6 +173,8 @@ def main() -> int:
         app.run()
         return 0
     finally:
+        if crash_guard is not None:
+            crash_guard.uninstall()
         mutex.release()
 
 

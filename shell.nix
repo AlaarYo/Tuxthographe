@@ -10,10 +10,12 @@ let
       ps.pillow
       ps.requests
       ps.httpx
+      ps.cryptography
       ps.pygobject3
       ps.xlib
     ]
     ++ lib.optionals (ps ? h2) [ ps.h2 ]
+    ++ lib.optionals (ps ? segno) [ ps.segno ]
     ++ lib.optionals (ps ? google-genai) [ ps.google-genai ]
   );
   giLibs = [

@@ -616,6 +616,11 @@ class AppConfig:
     battery_saver_threshold_pct: int = 20
     battery_saver_fallback: str = "cloud"
     allow_metered_downloads: bool = False
+    auto_check_updates: bool = True
+    update_check_interval_hours: int = 12
+    ignored_update_version: str = ""
+    bug_report_worker_url: str = ""
+    ai_help_preferred_assistant: str = "chooser"
     personal_dictionary: list[str] = field(default_factory=lambda: ["Tuxthographe"])
     profiles: list[ContextProfile] = field(default_factory=default_profiles)
     profiles_schema_version: int = PROFILES_SCHEMA_VERSION
@@ -673,6 +678,15 @@ class AppConfig:
         self.battery_saver_fallback = str(self.battery_saver_fallback or "cloud").strip().lower()
         if self.battery_saver_fallback not in {"cloud", "grammalecte"}:
             self.battery_saver_fallback = "cloud"
+        try:
+            self.update_check_interval_hours = max(1, min(168, int(self.update_check_interval_hours)))
+        except (TypeError, ValueError):
+            self.update_check_interval_hours = 12
+        self.ignored_update_version = str(self.ignored_update_version or "").strip()
+        self.bug_report_worker_url = str(self.bug_report_worker_url or "").strip()
+        self.ai_help_preferred_assistant = str(self.ai_help_preferred_assistant or "chooser").strip().lower()
+        if self.ai_help_preferred_assistant not in {"chooser", "chatgpt", "gemini", "claude", "perplexity"}:
+            self.ai_help_preferred_assistant = "chooser"
         self.provider_fallback_order = _normalize_fallback_order(self.provider_fallback_order)
         self.privacy_blacklist_apps = _clean_token_list(
             self.privacy_blacklist_apps, DEFAULT_PRIVACY_BLACKLIST_APPS
@@ -1142,6 +1156,11 @@ class AppConfig:
             battery_saver_threshold_pct=_safe_int(data.get("battery_saver_threshold_pct", 20), 20),
             battery_saver_fallback=str(data.get("battery_saver_fallback", "cloud") or "cloud").strip().lower(),
             allow_metered_downloads=bool(data.get("allow_metered_downloads", False)),
+            auto_check_updates=bool(data.get("auto_check_updates", True)),
+            update_check_interval_hours=_safe_int(data.get("update_check_interval_hours", 12), 12),
+            ignored_update_version=str(data.get("ignored_update_version", "") or "").strip(),
+            bug_report_worker_url=str(data.get("bug_report_worker_url", "") or "").strip(),
+            ai_help_preferred_assistant=str(data.get("ai_help_preferred_assistant", "chooser") or "chooser").strip().lower(),
             personal_dictionary=dictionary,
             profiles=profiles,
             profiles_schema_version=PROFILES_SCHEMA_VERSION,
@@ -1262,6 +1281,9 @@ def import_portable_config(current: AppConfig, raw_data: dict[str, Any]) -> tupl
         "battery_saver_threshold_pct",
         "battery_saver_fallback",
         "allow_metered_downloads",
+        "auto_check_updates",
+        "update_check_interval_hours",
+        "ai_help_preferred_assistant",
         "personal_dictionary",
         "profiles",
         "profiles_schema_version",
@@ -1294,6 +1316,9 @@ def import_portable_config(current: AppConfig, raw_data: dict[str, Any]) -> tupl
     base["api_key"] = merged_keys.get("gemini", "")
     base["start_with_windows"] = current.start_with_windows
     base["local_models_dir"] = current.local_models_dir
+    base["ignored_update_version"] = current.ignored_update_version
+    incoming_worker = str(raw_data.get("bug_report_worker_url", "") or "").strip()
+    base["bug_report_worker_url"] = incoming_worker or current.bug_report_worker_url
 
     return (AppConfig.from_dict(base), ignored_dpapi)
 

@@ -2612,5 +2612,605 @@ srv.serve_forever()
         fake_mgr.get_status_snapshot.assert_called_once()
 
 
+class TestPalier4Updater(unittest.TestCase):
+    """Tests autonomes Palier 4.1 : SemVer strict, cache ETag 12h, 304, hors-ligne et SHA-256."""
+
+    def test_semver_ordering_and_no_downgrade(self) -> None:
+        from tuxthographe.updater import compare_semver, is_newer_version, parse_semver
+
+        self.assertEqual(str(parse_semver("v0.5.0-beta.1+build.42")), "0.5.0-beta.1+build.42")
+        self.assertIsNone(parse_semver("not-a-version"))
+        self.assertIsNone(parse_semver("0.5.0-01"))  # identifiant numérique avec zéro initial invalide SemVer
+
+        ordered = [
+            "0.4.0",
+            "0.5.0-alpha.1",
+            "0.5.0-beta.1",
+            "0.5.0-beta.2",
+            "0.5.0-dev",
+            "0.5.0-rc.1",
+            "0.5.0",
+            "0.5.1",
+            "1.0.0",
+            "9.9.9-test",
+        ]
+        for i in range(len(ordered) - 1):
+            self.assertEqual(compare_semver(ordered[i], ordered[i + 1]), -1, f"{ordered[i]} < {ordered[i+1]}")
+            self.assertTrue(is_newer_version(ordered[i + 1], ordered[i]))
+            self.assertFalse(is_newer_version(ordered[i], ordered[i + 1]))
+
+        self.assertEqual(compare_semver("0.5.0+abc", "v0.5.0+xyz"), 0)
+        self.assertFalse(is_newer_version("0.4.0", "0.5.0"))
+        self.assertFalse(is_newer_version("0.5.0", "0.5.0"))
+
+    def test_github_checker_cache_etag_304_ignored_and_silent_errors(self) -> None:
+        import tempfile
+        import httpx
+        from tuxthographe.updater import GitHubUpdateChecker, ignore_update_version
+        from tuxthographe.config import AppConfig
+
+        calls: list[dict] = []
+        mode = {"kind": "ok_200"}
+
+        release_payload = {
+            "tag_name": "v0.6.0",
+            "html_url": "https://github.com/AlaarYo/Tuxthographe/releases/tag/v0.6.0",
+            "body": "Notes de version",
+            "published_at": "2026-12-27T12:00:00Z",
+            "assets": [
+                {
+                    "name": "Tuxthographe-Setup-0.6.0.exe",
+                    "browser_download_url": "https://example.test/Tuxthographe-Setup-0.6.0.exe",
+                    "size": 100,
+                },
+                {
+                    "name": "SHA256SUMS.txt",
+                    "browser_download_url": "https://example.test/SHA256SUMS.txt",
+                    "size": 90,
+                },
+            ],
+        }
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            calls.append({"url": str(request.url), "if_none_match": request.headers.get("if-none-match", "")})
+            if mode["kind"] == "ok_200":
+                return httpx.Response(200, json=release_payload, headers={"ETag": '"etag-v060"'})
+            if mode["kind"] == "not_modified":
+                return httpx.Response(304, headers={"ETag": '"etag-v060"'})
+            if mode["kind"] == "error_500":
+                return httpx.Response(500, json={"message": "boom"})
+            raise httpx.ConnectTimeout("timeout")
+
+        transport = httpx.MockTransport(handler)
+        with tempfile.TemporaryDirectory() as tmp:
+            cache_path = Path(tmp) / "update_cache.json"
+            checker = GitHubUpdateChecker(
+                cache_path=cache_path,
+                interval_hours=12,
+                timeout_s=2.0,
+                transport=transport,
+            )
+
+            # 1. 200 OK -> mise à jour détectée
+            r1 = checker.check_for_update(current_version="0.5.0-dev", now_ts=1000.0)
+            self.assertEqual(r1.status, "update_available")
+            self.assertTrue(r1.update_available)
+            self.assertFalse(r1.from_cache)
+            self.assertEqual(r1.latest_version, "0.6.0")
+            self.assertIsNotNone(r1.asset)
+            self.assertEqual(len(calls), 1)
+
+            # 2. Moins de 12 h -> cache utilisé, 0 appel réseau supplémentaire
+            r2 = checker.check_for_update(current_version="0.5.0-dev", now_ts=1000.0 + 3600)
+            self.assertTrue(r2.from_cache)
+            self.assertTrue(r2.update_available)
+            self.assertEqual(len(calls), 1)
+
+            # 3. Après 12 h -> If-None-Match envoyé, 304 Not Modified réutilise le cache
+            mode["kind"] = "not_modified"
+            r3 = checker.check_for_update(current_version="0.5.0-dev", now_ts=1000.0 + 13 * 3600)
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(calls[1]["if_none_match"], '"etag-v060"')
+            self.assertTrue(r3.from_cache)
+            self.assertTrue(r3.update_available)
+
+            # 4. Version ignorée
+            cfg = AppConfig()
+            ignore_update_version(cfg, "v0.6.0", config_path=Path(tmp) / "cfg.json")
+            r4 = checker.check_for_update(
+                current_version="0.5.0-dev",
+                ignored_version=cfg.ignored_update_version,
+                now_ts=1000.0 + 14 * 3600,
+            )
+            self.assertEqual(r4.status, "ignored")
+            self.assertFalse(r4.update_available)
+
+            # 5. Erreur 500 & timeout -> 100 % silencieux (pas d'exception)
+            mode["kind"] = "error_500"
+            r5 = checker.check_for_update(current_version="0.5.0-dev", force=True, now_ts=99999.0)
+            self.assertEqual(r5.status, "silent_error")
+            self.assertFalse(r5.update_available)
+
+            mode["kind"] = "timeout"
+            r6 = checker.check_for_update(current_version="0.5.0-dev", force=True, now_ts=99999.0)
+            self.assertEqual(r6.status, "silent_error")
+            self.assertFalse(r6.update_available)
+
+            # 6. Hors-ligne via network_probe -> 0 requête réseau
+            prev_calls = len(calls)
+
+            class _OfflineProbe:
+                def is_online(self) -> bool:
+                    return False
+
+            checker_off = GitHubUpdateChecker(
+                cache_path=Path(tmp) / "off_cache.json",
+                transport=transport,
+                network_probe=_OfflineProbe(),  # type: ignore[arg-type]
+            )
+            r7 = checker_off.check_for_update(current_version="0.5.0-dev", force=True)
+            self.assertEqual(r7.status, "silent_error")
+            self.assertEqual(r7.error_detail, "offline")
+            self.assertEqual(len(calls), prev_calls)
+
+    def test_download_verified_update_sha256_and_metered_guard(self) -> None:
+        import hashlib
+        import tempfile
+        import httpx
+        from tuxthographe.core.model_downloader import ChecksumMismatchError, MeteredConnectionBlockedError
+        from tuxthographe.core.network_probe import NetworkStatus
+        from tuxthographe.updater import GitHubUpdateChecker, UpdateAsset, UpdateCheckResult
+
+        payload = b"FAKE_INSTALLER_BYTES_FOR_V060" * 5
+        good_sha = hashlib.sha256(payload).hexdigest()
+        bad_sha = "0" * 64
+        sums_body = {"body": f"{good_sha}  Tuxthographe-Setup-0.6.0.exe\n"}
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("SHA256SUMS.txt"):
+                return httpx.Response(200, text=sums_body["body"])
+            return httpx.Response(200, content=payload, headers={"Content-Length": str(len(payload))})
+
+        class _MeteredProbe:
+            def __init__(self, metered: bool) -> None:
+                self._metered = metered
+
+            def get_status(self, force_refresh: bool = False) -> NetworkStatus:
+                return NetworkStatus(
+                    online=True,
+                    metered=self._metered,
+                    connection_kind="cellular" if self._metered else "wifi",
+                    summary_fr="Connexion 4G détectée" if self._metered else "Wi-Fi",
+                )
+
+        res = UpdateCheckResult(
+            status="update_available",
+            current_version="0.5.0-dev",
+            latest_version="0.6.0",
+            update_available=True,
+            asset=UpdateAsset(
+                name="Tuxthographe-Setup-0.6.0.exe",
+                download_url="https://example.test/Tuxthographe-Setup-0.6.0.exe",
+                size_bytes=len(payload),
+            ),
+            checksums_url="https://example.test/SHA256SUMS.txt",
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "dl"
+            # 1. Bloqué en 4G sans accord
+            c_metered = GitHubUpdateChecker(
+                cache_path=Path(tmp) / "c1.json",
+                transport=httpx.MockTransport(handler),
+                network_probe=_MeteredProbe(True),  # type: ignore[arg-type]
+            )
+            with self.assertRaises(MeteredConnectionBlockedError):
+                c_metered.download_verified_update(res, dest, allow_metered=False)
+
+            # 2. Autorisé avec allow_metered=True + SHA-256 valide
+            out_file = c_metered.download_verified_update(res, dest, allow_metered=True)
+            self.assertTrue(out_file.exists())
+            self.assertEqual(out_file.read_bytes(), payload)
+
+            # 3. SHA-256 invalide -> rejeté + .part supprimé
+            sums_body["body"] = f"{bad_sha}  Tuxthographe-Setup-0.6.0.exe\n"
+            dest2 = Path(tmp) / "dl2"
+            c_ok = GitHubUpdateChecker(
+                cache_path=Path(tmp) / "c2.json",
+                transport=httpx.MockTransport(handler),
+                network_probe=_MeteredProbe(False),  # type: ignore[arg-type]
+            )
+            with self.assertRaises(ChecksumMismatchError):
+                c_ok.download_verified_update(res, dest2)
+            self.assertFalse((dest2 / "Tuxthographe-Setup-0.6.0.exe").exists())
+            self.assertFalse((dest2 / "Tuxthographe-Setup-0.6.0.exe.part").exists())
+
+
+class TestPalier4CrashGuardAndBugReporter(unittest.TestCase):
+    """Tests autonomes Palier 4.2 & 4.3 : CrashGuard v2, sanitisation, cap 128 Ko et client Worker."""
+
+    def test_crash_guard_sanitizes_secrets_paths_and_caps_128kb(self) -> None:
+        import json
+        import tempfile
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.bug_reporter import MAX_REPORT_BYTES, SCHEMA_VERSION
+        from tuxthographe.core.crash_guard import BreadcrumbRecorder, CrashGuard
+
+        fake_gemini = "AIzaSyFAKEKEY0123456789abcdefghijk"
+        fake_claude = "sk-ant-FAKECLAUDESECRET987654321"
+        fake_openai = "sk-FAKEOPENAISECRET0123456789abcd"
+        fake_groq = "gsk_FAKEGROQKEY0123456789abcdef"
+        fake_bearer = "Bearer eyJhbGciOiJIUzI1NiJ9.supersecret"
+        fake_dpapi = "dpapi:AQAAANCMnd8BFdERjHoAwECl+sBAAAA"
+        home_str = str(Path.home())
+
+        cfg = AppConfig()
+        cfg.set_provider_api_keys("gemini", [fake_gemini])
+        crumbs = BreadcrumbRecorder()
+        crumbs.record("hotkey_fast", "exe=Discord.exe profile=chat")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            crash_path = Path(tmp) / "last_crash.json"
+            guard = CrashGuard(
+                storage_path=crash_path,
+                config_provider=lambda: cfg,
+                extra_secrets_provider=lambda: [fake_gemini, fake_claude],
+                breadcrumbs=crumbs,
+            )
+
+            try:
+                msg = (
+                    f"Boom at {home_str}\\secret_folder\\file.py "
+                    f"gemini={fake_gemini} claude={fake_claude} openai={fake_openai} "
+                    f"groq={fake_groq} auth={fake_bearer} enc={fake_dpapi} "
+                    f"winpath=C:\\Users\\AliceDupont\\Docs /home/bob/work"
+                )
+                raise RuntimeError(msg)
+            except RuntimeError as exc:
+                import sys
+
+                payload = guard.capture_exception(type(exc), exc, sys.exc_info()[2])
+
+            raw_saved = crash_path.read_text(encoding="utf-8")
+            for forbidden in (
+                fake_gemini,
+                fake_claude,
+                fake_openai,
+                fake_groq,
+                "eyJhbGciOiJIUzI1NiJ9",
+                fake_dpapi,
+                "AliceDupont",
+                "/home/bob",
+            ):
+                self.assertNotIn(forbidden, raw_saved, f"Secret/chemin fuité : {forbidden}")
+
+            loaded = guard.load_pending_crash()
+            self.assertIsNotNone(loaded)
+            self.assertEqual(loaded["schema_version"], SCHEMA_VERSION)
+            self.assertEqual(loaded["type"], "crash")
+            self.assertEqual(loaded["severity"], "bloquant")
+            self.assertIn("system", loaded)
+            self.assertIn("network", loaded)
+            self.assertIn("config_snapshot", loaded)
+            self.assertIn("incident", loaded)
+            self.assertIn("routing", loaded)
+            self.assertIn("timings_ms", loaded)
+            self.assertTrue(loaded["breadcrumbs"])
+            self.assertIn("<USER_HOME>", raw_saved)
+
+            # Vérifie cap strict <= 128 Ko même avec stacktrace/logs géants (300 Ko)
+            from tuxthographe.core.bug_reporter import build_v2_report_payload
+
+            huge_payload = build_v2_report_payload(
+                report_type="crash",
+                summary="Huge crash",
+                stacktrace="X" * 200_000,
+                log_tail=["L" * 350 for _ in range(50)],
+                trace_dict={
+                    "original_text": "TEXTE_PRIVE_UTILISATEUR_NE_DOIT_PAS_FUITER",
+                    "corrected_text": "TEXTE_CORRIGE_PRIVE",
+                    "exe_name": "Discord.exe",
+                    "resolved_profile_id": "chat",
+                },
+            )
+            encoded = json.dumps(huge_payload, ensure_ascii=False).encode("utf-8")
+            self.assertLessEqual(len(encoded), MAX_REPORT_BYTES)
+            self.assertNotIn(b"TEXTE_PRIVE_UTILISATEUR_NE_DOIT_PAS_FUITER", encoded)
+            self.assertNotIn(b"TEXTE_CORRIGE_PRIVE", encoded)
+
+            self.assertTrue(guard.clear_pending_crash())
+            self.assertIsNone(guard.load_pending_crash())
+
+    def test_bug_report_client_health_send_and_offline_fallbacks(self) -> None:
+        import json
+        import tempfile
+        import httpx
+        from tuxthographe.core.bug_reporter import (
+            BugReportClient,
+            build_v2_report_payload,
+            export_v2_report_files,
+            format_readable_preview,
+        )
+
+        state = {"mode": "ok"}
+        received: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.method == "GET" and request.url.path == "/health":
+                return httpx.Response(200, json={"ok": True, "service": "tuxthographe-reports", "schema_version": 2})
+            if request.method == "POST" and request.url.path == "/report":
+                received.append(json.loads(request.content.decode("utf-8")))
+                if state["mode"] == "ok":
+                    return httpx.Response(201, json={"ok": True, "issue_number": 42, "report_id": received[-1]["report_id"]})
+                if state["mode"] == "err_500":
+                    return httpx.Response(500, json={"error": "github_down"})
+                raise httpx.ConnectTimeout("timeout")
+            return httpx.Response(404)
+
+        client = BugReportClient(
+            "https://reports.example.test/report",
+            transport=httpx.MockTransport(handler),
+        )
+        ok_h, h_data = client.check_health()
+        self.assertTrue(ok_h)
+        self.assertEqual(h_data["schema_version"], 2)
+
+        payload = build_v2_report_payload(
+            report_type="bug",
+            severity="Gênant",
+            area="llm-routing",
+            error_code="TUX-API-503",
+            summary="Bascule lente sur serveur saturé",
+            reporter_contact="Maman (test)",
+        )
+        self.assertIn("Confidentialité", format_readable_preview(payload))
+
+        # 1. Succès 201
+        r_ok = client.send_report(payload)
+        self.assertTrue(r_ok.ok)
+        self.assertEqual(r_ok.issue_number, 42)
+        self.assertFalse(r_ok.offline_fallback)
+
+        # 2. HTTP 500 -> fallback hors-ligne
+        state["mode"] = "err_500"
+        r_500 = client.send_report(payload)
+        self.assertFalse(r_500.ok)
+        self.assertTrue(r_500.offline_fallback)
+        self.assertIn("```json", r_500.fallback_markdown)
+
+        # 3. Timeout -> fallback hors-ligne
+        state["mode"] = "timeout"
+        r_to = client.send_report(payload)
+        self.assertFalse(r_to.ok)
+        self.assertTrue(r_to.offline_fallback)
+
+        # 4. URL non configurée -> fallback hors-ligne immédiat
+        r_empty = BugReportClient("").send_report(payload)
+        self.assertFalse(r_empty.ok)
+        self.assertTrue(r_empty.offline_fallback)
+
+        # 5. Export atomique .md / .json
+        with tempfile.TemporaryDirectory() as tmp:
+            md_p, json_p = export_v2_report_files(payload, Path(tmp))
+            self.assertTrue(md_p.exists())
+            self.assertTrue(json_p.exists())
+            self.assertEqual(json.loads(json_p.read_text(encoding="utf-8"))["schema_version"], 2)
+
+
+class TestPalier4QRTransferAndLanSync(unittest.TestCase):
+    """Tests autonomes Palier 4.4 : QR AES-256-GCM compact, vecteur Kotlin et LanSync éphémère."""
+
+    def test_qr_crypto_roundtrip_size_tamper_and_image(self) -> None:
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.qr_transfer import (
+            MAX_QR_BYTES,
+            QRAuthError,
+            QRFormatError,
+            apply_imported_keys,
+            decrypt_keys_payload,
+            encrypt_keys_payload,
+            render_qr_image,
+            render_qr_png_bytes,
+            validate_pin,
+        )
+
+        # 5 clés réalistes (~40-50 car. chacune)
+        keys = {
+            "active_provider": "gemini",
+            "provider_api_key_pools": {
+                "gemini": ["AIzaSyTestKeyOne0123456789abcdefghijk", "AIzaSyTestKeyTwo0123456789abcdefghijk"],
+                "claude": ["sk-ant-api03-TestKeyThree0123456789abcdef"],
+                "openai_compatible": ["sk-TestKeyFour0123456789abcdef0123456789", "gsk_TestKeyFive0123456789abcdef0123"],
+            },
+            "openai_base_url": "https://api.openai.com/v1",
+        }
+        pin = validate_pin("482915")
+        qr_text = encrypt_keys_payload(keys, pin)
+        self.assertTrue(qr_text.startswith("TUX1:"))
+        self.assertLess(len(qr_text.encode("utf-8")), MAX_QR_BYTES, f"QR trop gros: {len(qr_text)} octets")
+
+        # Aucun secret en clair dans la chaîne QR
+        for raw_list in keys["provider_api_key_pools"].values():
+            for secret in raw_list:
+                self.assertNotIn(secret, qr_text)
+
+        # Round-trip exact
+        decoded = decrypt_keys_payload(qr_text, pin)
+        self.assertEqual(decoded["active_provider"], "gemini")
+        self.assertEqual(decoded["provider_api_key_pools"], keys["provider_api_key_pools"])
+
+        # Mauvais PIN rejeté
+        with self.assertRaises(QRAuthError):
+            decrypt_keys_payload(qr_text, "000000")
+
+        # Payload altéré (dernier octet modifié) rejeté par tag GCM
+        last = "A" if qr_text[-1] != "A" else "B"
+        tampered = qr_text[:-1] + last
+        with self.assertRaises(QRAuthError):
+            decrypt_keys_payload(tampered, pin)
+
+        # PIN invalide rejeté
+        with self.assertRaises(QRFormatError):
+            encrypt_keys_payload(keys, "1234")
+
+        # Import sur AppConfig
+        dst_cfg = AppConfig()
+        dst_cfg, added = apply_imported_keys(dst_cfg, decoded, merge=True)
+        self.assertEqual(added, 5)
+        self.assertEqual(len(dst_cfg.get_stored_api_keys("gemini")), 2)
+
+        # Rendu QR PNG + Pillow RGB
+        img = render_qr_image(qr_text, scale=4, border=2)
+        self.assertEqual(img.mode, "RGB")
+        self.assertGreater(img.size[0], 80)
+        png_bytes = render_qr_png_bytes(qr_text, scale=4, border=2)
+        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
+
+    def test_qr_interop_fixture_vector_decrypts_exactly(self) -> None:
+        import json
+        from tuxthographe.core.qr_transfer import decrypt_keys_payload, encrypt_keys_payload
+
+        vec_path = REPO_ROOT / "tests" / "fixtures" / "qr_crypto_test_vector.json"
+        self.assertTrue(vec_path.exists(), "Fixture qr_crypto_test_vector.json manquante")
+        vec = json.loads(vec_path.read_text(encoding="utf-8"))
+
+        reproduced = encrypt_keys_payload(
+            vec["expected"],
+            vec["pin"],
+            salt=bytes.fromhex(vec["salt_hex"]),
+            nonce=bytes.fromhex(vec["nonce_hex"]),
+            iterations=int(vec["iterations"]),
+        )
+        self.assertEqual(reproduced, vec["qr_string"])
+
+        decoded = decrypt_keys_payload(vec["qr_string"], vec["pin"], iterations=int(vec["iterations"]))
+        self.assertEqual(decoded["provider_api_key_pools"], vec["expected"]["provider_api_key_pools"])
+
+    def test_lan_sync_server_auth_single_use_and_ttl(self) -> None:
+        import time
+        import httpx
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.qr_transfer import (
+            LanSyncServer,
+            QRAuthError,
+            QRTransferError,
+            apply_imported_bundle,
+            fetch_and_decrypt_lan_sync,
+        )
+
+        src = AppConfig()
+        src.set_provider_api_keys("gemini", ["AIzaSyLanSyncFakeKey0123456789abc"])
+        src.personal_dictionary.append("MonMotPerso")
+
+        # 1. Mauvais jeton -> 403, bon jeton -> 200 + usage unique (serveur arrêté)
+        with LanSyncServer(src, pin="654321", bind_host="127.0.0.1", advertised_host="127.0.0.1", ttl_s=30.0) as srv:
+            bad_url = f"http://127.0.0.1:{srv.port}/sync?token=WRONG_TOKEN"
+            with self.assertRaises(QRAuthError):
+                fetch_and_decrypt_lan_sync(bad_url, "654321")
+
+            bundle = fetch_and_decrypt_lan_sync(srv.pairing_qr_text, "654321")
+            self.assertTrue(srv.consumed)
+
+            dst = AppConfig()
+            dst, added = apply_imported_bundle(dst, bundle)
+            self.assertEqual(added, 1)
+            self.assertIn("MonMotPerso", dst.personal_dictionary)
+            self.assertEqual(dst.get_stored_api_keys("gemini"), ["AIzaSyLanSyncFakeKey0123456789abc"])
+
+            # Seconde tentative -> refusée / serveur arrêté
+            time.sleep(0.1)
+            with self.assertRaises((QRTransferError, httpx.HTTPError, OSError)):
+                fetch_and_decrypt_lan_sync(srv.pairing_url, "654321", timeout_s=1.0)
+
+        # 2. Expiration TTL -> 410 Gone
+        with LanSyncServer(src, pin="654321", bind_host="127.0.0.1", advertised_host="127.0.0.1", ttl_s=1.0) as srv_ttl:
+            time.sleep(1.15)
+            with self.assertRaises(QRTransferError) as ctx_err:
+                fetch_and_decrypt_lan_sync(srv_ttl.pairing_url, "654321")
+            self.assertIn("expiré", str(ctx_err.exception).lower())
+
+
+class TestPalier4AIHelpAndPackaging(unittest.TestCase):
+    """Tests autonomes Palier 4.5 : docs/AIDE_IA.md, prompt sanitisé, deep-links IA et encodages."""
+
+    def test_aide_ia_doc_covers_all_tux_error_codes(self) -> None:
+        from tuxthographe.core.error_catalog import ERROR_CATALOG
+
+        doc_path = REPO_ROOT / "docs" / "AIDE_IA.md"
+        self.assertTrue(doc_path.exists())
+        text = doc_path.read_text(encoding="utf-8")
+        self.assertIn("français simple", text.lower())
+        self.assertIn("ne demande **jamais**", text.lower())
+        for code in ERROR_CATALOG:
+            self.assertIn(code, text, f"Code {code} manquant dans docs/AIDE_IA.md")
+
+    def test_ai_help_prompt_privacy_and_launch_actions(self) -> None:
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.ai_help import (
+            AI_DOC_RAW_URL,
+            MAX_PREFILL_URL_LEN,
+            build_ai_help_context,
+            build_ai_help_prompt,
+            build_ai_launch_action,
+        )
+
+        cfg = AppConfig()
+        fake_key = "AIzaSyPRIVATEKEY0123456789abcdefgh"
+        cfg.set_provider_api_keys("gemini", [fake_key])
+        cfg.privacy_blacklist_apps = ["keepassxc", "ma-banque-secrete"]
+        cfg.personal_dictionary = ["MonNomPropreSecret"]
+
+        ctx = build_ai_help_context(
+            cfg,
+            current_screen="Moteur & Clés",
+            last_error_code="TUX-API-429",
+            hardware_snapshot={"ram_total_gb": 16.0, "has_gpu": True, "gpu_vram_gb": 8.0, "recommended_tier": "puissant"},
+            network_snapshot={"online": True, "metered": False},
+            local_ai_snapshot={"grammalecte_installed": True, "installed_models": []},
+        )
+        prompt = build_ai_help_prompt(
+            ctx,
+            user_question=f"Ma clé {fake_key} ne marche plus dans C:\\Users\\AliceSecret\\AppData",
+            extra_secrets=[fake_key],
+        )
+
+        self.assertIn(AI_DOC_RAW_URL, prompt)
+        self.assertIn("TUX-API-429", prompt)
+        self.assertIn("français simple", prompt.lower())
+        for forbidden in (fake_key, "ma-banque-secrete", "keepassxc", "MonNomPropreSecret", "AliceSecret"):
+            self.assertNotIn(forbidden, prompt)
+
+        a_gpt = build_ai_launch_action("chatgpt", prompt)
+        self.assertTrue(a_gpt.prefilled_in_url)
+        self.assertIn("chatgpt.com/?q=", a_gpt.url)
+        self.assertLessEqual(len(a_gpt.url), MAX_PREFILL_URL_LEN)
+
+        a_perp = build_ai_launch_action("perplexity", prompt)
+        self.assertTrue(a_perp.prefilled_in_url)
+        self.assertIn("perplexity.ai/search?q=", a_perp.url)
+
+        a_gem = build_ai_launch_action("gemini", prompt)
+        self.assertFalse(a_gem.prefilled_in_url)
+        self.assertEqual(a_gem.clipboard_text, prompt)
+        self.assertIn("Coller", a_gem.user_instruction_fr)
+
+        a_cl = build_ai_launch_action("claude", prompt)
+        self.assertFalse(a_cl.prefilled_in_url)
+        self.assertEqual(a_cl.clipboard_text, prompt)
+
+        a_other = build_ai_launch_action("other", prompt)
+        self.assertEqual(a_other.url, "")
+        self.assertEqual(a_other.clipboard_text, prompt)
+
+    def test_palier4_file_encodings(self) -> None:
+        ps1 = REPO_ROOT / "installers" / "reports" / "deploy_worker.ps1"
+        self.assertTrue(ps1.exists())
+        self.assertTrue(ps1.read_bytes().startswith(b"\xef\xbb\xbf"), "deploy_worker.ps1 doit avoir un BOM UTF-8")
+        self.assertTrue((REPO_ROOT / "docs" / "GUIDE_WORKER_REPORTS.md").exists())
+        for nix_rel in ("flake.nix", "shell.nix"):
+            raw = (REPO_ROOT / nix_rel).read_bytes()
+            self.assertNotIn(b"\r\n", raw, f"{nix_rel} doit rester en LF strict")
+
+
 if __name__ == "__main__":
     unittest.main()

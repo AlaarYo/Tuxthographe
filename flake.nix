@@ -22,10 +22,12 @@
             ps.pillow
             ps.requests
             ps.httpx
+            ps.cryptography
             ps.pygobject3
             ps.xlib
           ]
           ++ lib.optionals (ps ? h2) [ ps.h2 ]
+          ++ lib.optionals (ps ? segno) [ ps.segno ]
           ++ lib.optionals (ps ? google-genai) [ ps.google-genai ]
         );
 
@@ -69,7 +71,7 @@
                 $out/share/icons/hicolor/scalable/apps \
                 $out/share/icons/hicolor/256x256/apps
 
-              cp -r main.py models_manifest.json CREDITS.md tuxthographe assets $out/share/tuxthographe/
+              cp -r main.py models_manifest.json CREDITS.md docs tuxthographe assets $out/share/tuxthographe/
 
               # Icônes Tux Professeur
               cp assets/tux_professor.svg $out/share/icons/hicolor/scalable/apps/tuxthographe.svg

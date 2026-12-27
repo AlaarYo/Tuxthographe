@@ -34,6 +34,7 @@ from tuxthographe.core.error_catalog import (
     classify_exception,
     format_catalog_error,
 )
+from tuxthographe.core.crash_guard import record_breadcrumb
 from tuxthographe.core.hardware_probe import probe_battery
 from tuxthographe.core.http_transport import get_shared_transport
 from tuxthographe.core.key_pool import KeyPoolManager
@@ -229,6 +230,7 @@ class TuxthographeController:
         self._worker_thread: Optional[threading.Thread] = None
         self._hotkey_mgr = None
         self.hotkey_errors: list[str] = []
+        self._last_error_code: str = ""
 
         if self.config.persist_history:
             self._load_history()
@@ -739,6 +741,10 @@ class TuxthographeController:
         self._save_history()
         self.ui_queue.put(("history_updated", None))
 
+    def get_last_error_code(self) -> str:
+        """Retourne le dernier code d'erreur `TUX-*` observé (ou chaîne vide)."""
+        return self._last_error_code
+
     def _finalize_trace(self, trace: OperationTrace, t_start: float) -> None:
         trace.timings_ms["total_ms"] = int((time.monotonic() - t_start) * 1000)
         cb_b, key_b = self._capture_io_backends()
@@ -746,6 +752,18 @@ class TuxthographeController:
             trace.clipboard_backend = cb_b
         if key_b and not trace.key_backend:
             trace.key_backend = key_b
+        if trace.error_code:
+            self._last_error_code = trace.error_code
+        elif trace.outcome in ("success", "unchanged", "pasted_on_return"):
+            self._last_error_code = ""
+        try:
+            app_tok = trace.exe_name or trace.wm_class or trace.event_type
+            detail = f"app={app_tok} profile={trace.resolved_profile_id or '-'} mode={trace.mode_name or '-'} outcome={trace.outcome}"
+            if trace.error_code:
+                detail += f" code={trace.error_code}"
+            record_breadcrumb("trace", detail)
+        except Exception:
+            pass
         self.telemetry.record_trace(trace)
         self.ui_queue.put(("trace_recorded", trace.trace_id))
 

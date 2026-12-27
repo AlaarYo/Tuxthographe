@@ -89,7 +89,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | **1** | Cœur Réseau Ultra-Rapide, Multi-Clés, Routage & Correctifs Traces PC | `[x] Validé & affiné` | ~30–100 Mo | Orchestrator (Neon High) |
 | **2** | Style Humain Naturel & Anti-Détection IA (Socle + Tests + 2 Voies) | `[x] Validé & affiné` | ~15–40 Mo | Orchestrator (Neon High) |
 | **3** | Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (PC) | `[x] Validé & affiné` | ~60–150 Mo *(+1,2–2,5 Go si test réel GGUF)* | Orchestrator (Neon High) |
-| **4** | Auto-MAJ GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (PC) | `[ ] À faire` | ~30–80 Mo | Orchestrator (Neon High) |
+| **4** | Auto-MAJ GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (PC) | `[~] Codé — en attente de réponses` | ~30–80 Mo | Orchestrator (Neon High) |
 | **5** | Refonte UI Desktop Modulaire, Mode Simple/Avancé & Tutoriel 4 Étapes | `[ ] À faire` | ~10–30 Mo | Orchestrator (Neon High) |
 | **6** | Refonte Android : Clavier Anti-Reboot, Multi-Clés, QR, MAJ, Bug Report & Tuto | `[ ] À faire` | ~50–250 Mo | Orchestrator (Neon High / Carbon) |
 | **7** | IA Locale Android Complète (Grammalecte QuickJS, SD, `WorkManager`, `:llm`) | `[ ] À faire` | ~100–400 Mo *(+1,2 Go si test réel SLM)* | Orchestrator (Neon High / Carbon) |
@@ -328,30 +328,29 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 ---
 
 ### PALIER 4 — Auto-Mise à Jour GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (Desktop)
-- **Statut :** `[ ] À faire`
+- **Statut :** `[~] Codé — en attente de réponses`
 - **Branche cible :** `v05/p4-updater-crash-qr-help`
 
 #### Ce qui est à faire
-- [ ] **4.1** **Refonte `updater.py` (Vérification silencieuse au démarrage)** :
-  - Parseur **SemVer** strict (plus de risque de downgrade).
-  - Appel asynchrone différé (~5 s après ouverture), timeout court (4 s), max 1× / 12 h avec cache `ETag`, **100 % silencieux hors-ligne ou erreur réseau**.
-  - Respect de `ignored_update_version`, vérification **SHA-256** avant installation, respect alerte connexion 4G/limitée.
+- [x] **4.1** **Refonte `updater.py` (Vérification silencieuse au démarrage)** :
+  - Parseur **SemVer** strict (`SemVer`, `parse_semver`, `compare_semver`, `is_newer_version` — plus de risque de downgrade, compatible `9.9.9-test` > `0.5.0-dev`).
+  - Appel asynchrone différé (~5 s après ouverture, uniquement hors mocks), timeout court (4 s), max 1× / 12 h avec cache `ETag` (`update_check_cache.json`), **100 % silencieux hors-ligne ou erreur réseau**.
+  - Respect de `ignored_update_version`, vérification **SHA-256** obligatoire avant installation (`SHA256SUMS.txt` + `ModelDownloader`), respect alerte connexion 4G/limitée.
   - Proposition toujours optionnelle : `Mettre à jour` / `Plus tard` / `Ignorer cette version`.
-- [ ] **4.2** **Crash Guard global (`crash_guard.py`) & Envoi bugs schéma v2** :
-  - Hooks globaux : `sys.excepthook`, `threading.excepthook`, `Tk.report_callback_exception`.
-  - Écriture atomique de `last_crash.json` **100 % sanitisé** conforme au schéma v2 de `AlaarYo/Tuxthographe-reports` (`128 Ko`, `system`, `network`, `config_snapshot`, `incident`, `routing`, `timings_ms`, `breadcrumbs` des derniers événements internes, `stacktrace`, `log_tail` jusqu'à 50 lignes — **zéro texte personnel ni clé API par défaut**).
-  - Client d'envoi vers le Cloudflare Worker avec aperçu lisible avant envoi + secours hors-ligne (*« Copier le rapport »*, export `.md`/`.json`, lien GitHub Issues).
-- [ ] **4.3** **Déploiement & branchement réel du Cloudflare Worker (`AlaarYo/Tuxthographe-reports`)** :
-  - Guider l'utilisatrice en 3 étapes (ou exécuter avec elle) : création du **Fine-grained Token GitHub** limité **uniquement** à `AlaarYo/Tuxthographe-reports` (`Issues: Read and write`), `npx wrangler secret put GITHUB_TOKEN`, `npx wrangler deploy`.
-  - Test réel de bout en bout : `GET /health` + `POST /report` (vérification création Issue + labels auto + fermeture de l'Issue de test).
-  - Branchement de l'URL `/report` dans la configuration par défaut Desktop (et préparée pour Android au Palier 6).
-- [ ] **4.4** **Transfert QR chiffré (`qr_transfer.py`)** :
-  - **QR Code compact « Clés API »** (marche même sans Wi-Fi commun) : JSON minifié des clés seules (~200–450 octets) compressé `zlib`, chiffré **AES-256-GCM** avec **PIN 6 chiffres + PBKDF2-HMAC-SHA256 (300 000 itérations)** → QR léger (< 600 octets) scannable instantanément sur n'importe quel téléphone.
-  - Génération d'image QR prête pour l'UI + vecteur de test interopérable partagé avec Kotlin (Android Palier 6).
-  - Option **Synchronisation complète Wi-Fi local** (URL LAN + jeton 128-bit éphémère expirant en 2 min, usage unique) pour transférer clés + profils + dictionnaire.
-- [ ] **4.5** **Bouton « Aide (mon IA) » & Documentation IA (`docs/AIDE_IA.md`)** :
-  - Rédiger `docs/AIDE_IA.md` (`llms.txt`) ultra-propre et court sur le dépôt (carte des écrans, paliers matériels, erreurs `TUX-*`, solutions étape par étape, consigne *« parle en français simple sans jargon »*).
-  - Générateur de prompt d'aide contextuel « Ceinture + Bretelles » : embarque le micro-diagnostic sanitisé (OS, RAM, écran actuel, dernier code `TUX-*` — **jamais** de texte rédigé, clé API, nom d'utilisateur ou liste noire), copie auto dans le presse-papier, ouvre directement ChatGPT/Perplexity (`?q=`) ou guide la copie pour Gemini/Claude/autre IA + aperçu pliable.
+- [x] **4.2** **Crash Guard global (`crash_guard.py`) & Envoi bugs schéma v2 (`bug_reporter.py`)** :
+  - Hooks globaux : `sys.excepthook`, `threading.excepthook`, `Tk.report_callback_exception` + `BreadcrumbRecorder` thread-safe (max 40).
+  - Écriture atomique de `last_crash.json` **100 % sanitisé** (secrets + motifs `gsk_`/`ghp_`/`github_pat_`/`Bearer` + chemins `<USER_HOME>`) conforme au schéma v2 de `AlaarYo/Tuxthographe-reports` (cap strict **`<= 128 Ko`**, `system`, `network`, `config_snapshot`, `incident`, `routing`, `timings_ms`, `breadcrumbs`, `stacktrace`, `log_tail` jusqu'à 50 lignes — **zéro texte personnel ni clé API par défaut**).
+  - Client `BugReportClient` vers le Cloudflare Worker avec aperçu lisible avant envoi (`format_readable_preview`) + secours hors-ligne (`format_offline_markdown`, `export_v2_report_files`, lien GitHub Issues).
+- [-] **4.3** **Déploiement & branchement réel du Cloudflare Worker (`AlaarYo/Tuxthographe-reports`)** :
+  - Guide clé-en-main rédigé (`docs/GUIDE_WORKER_REPORTS.md`) et script interactif PowerShell UTF-8 BOM prêt (`installers/reports/deploy_worker.ps1` : `wrangler login`, `secret put GITHUB_TOKEN`, `deploy`, test `/health` + `POST /report` + fermeture auto via `gh`).
+  - **En attente de déploiement réel** (dès confirmation `Q4.4` / compte Cloudflare prêt), puis renseignement de l'URL `/report` par défaut (`bug_report_worker_url` / `TUXTHOGRAPHE_REPORTS_URL`).
+- [x] **4.4** **Transfert QR chiffré (`qr_transfer.py`)** :
+  - **QR Code compact « Clés API »** (marche même sans Wi-Fi commun) : JSON minifié des clés seules compressé `zlib` si gain, chiffré **AES-256-GCM** (`AAD = "TUX1" + flags`) avec **PIN 6 chiffres + PBKDF2-HMAC-SHA256 (300 000 itérations)** → QR léger (< 600 octets même pour 5 clés) scannable instantanément.
+  - Génération d'image QR prête pour l'UI via `segno` (`render_qr_image`, `render_qr_png_bytes`) + vecteur de test interopérable `tests/fixtures/qr_crypto_test_vector.json` (fausses clés, 188 octets) pour Kotlin au Palier 6.
+  - Option **Synchronisation complète Wi-Fi local** (`LanSyncServer`, jeton 128-bit temps constant, expiration 2 min, usage unique, verrouillage après 5 essais invalides, `TUXBUNDLE1:` chiffré).
+- [x] **4.5** **Bouton « Aide (mon IA) » & Documentation IA (`docs/AIDE_IA.md` + `ai_help.py`)** :
+  - `docs/AIDE_IA.md` rédigé et court (carte des écrans, paliers matériels, **les 16 codes `TUX-*` d'`ERROR_CATALOG`**, dépannage Windows / Linux-NixOS / Android, consigne *« français simple sans jargon »*).
+  - Générateur de prompt d'aide contextuel « Ceinture + Bretelles » (`build_ai_help_context`, `build_ai_help_prompt`, `build_ai_launch_action`) : micro-diagnostic sanitisé uniquement (zéro texte rédigé, clé API, nom d'utilisateur ou liste noire), pré-remplissage `?q=` plafonné à 1 800 car. pour ChatGPT/Perplexity + copie presse-papier guidée pour Gemini/Claude/autre IA.
 
 #### Techniques sûres vs Pièges évités
 - **Piège évité #1 (QR illisible + PIN faible) :** Mettre toutes les clés + prompts + profils dans un seul QR avec PIN 4 chiffres (QR version 38 illisible, bruteforce facile). → **Meilleure technique :** QR compact clés seules + AES-256-GCM + PIN 6 chiffres + PBKDF2 300k itérations ; synchro complète par LAN éphémère.
@@ -359,18 +358,21 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 - **Piège évité #3 (Deep-links IA cassés) :** Gemini/Claude web ignorent souvent `?q=`. → **Meilleure technique :** Toujours copier dans le presse-papier + pré-remplir ChatGPT/Perplexity + dialogue ultra-clair *« Collé dans le presse-papier, faites Coller + Envoyer »* pour Gemini/Claude.
 
 #### Tests autonomes à exécuter avant de rendre la main
-- [ ] Tests SemVer exhaustifs (`0.4.0 < 0.5.0`, `0.5.0-beta.1 < 0.5.0`, zéro downgrade, `ignored_update_version`, `304 Not Modified`, silencieux hors-ligne, rejet SHA-256 invalide).
-- [ ] Tests crypto QR : round-trip complet, mauvais PIN rejeté, payload altéré rejeté (tag GCM), taille < 600 octets pour 5 clés, **zéro secret en clair**, export d'un vecteur de test JSON pour valider la compatibilité Kotlin au Palier 6.
-- [ ] Tests Crash Guard : exception artificielle contenant de fausses clés `AIza...` et `sk-ant-...` + chemin utilisateur → vérification 100 % sanitisé dans `last_crash.json` et le payload Worker.
-- [ ] Tests envoi bug report (mock HTTP succès / timeout / 500 / hors-ligne + test réel Worker une fois déployé).
-- [ ] Tests générateur d'aide IA : vérification absence de secrets, texte rédigé, liste noire et nom d'utilisateur.
+- [x] Tests SemVer exhaustifs (`0.4.0 < 0.5.0`, `0.5.0-beta.1 < 0.5.0`, zéro downgrade, `ignored_update_version`, `304 Not Modified`, silencieux hors-ligne, rejet SHA-256 invalide, blocage 4G).
+- [x] Tests crypto QR : round-trip complet, mauvais PIN rejeté, payload altéré rejeté (tag GCM), taille < 600 octets pour 5 clés, **zéro secret en clair**, rendu PNG/RGB (`segno`), vecteur de test JSON interopérable (`tests/fixtures/qr_crypto_test_vector.json`, 188 octets), et `LanSyncServer` E2E (`403`, `200`, usage unique, TTL `410`).
+- [x] Tests Crash Guard : exception artificielle contenant fausses clés (`AIza...`, `sk-ant-...`, `sk-...`, `gsk_...`, `Bearer ...`, `dpapi:...`) + chemin utilisateur → vérification 100 % sanitisé dans `last_crash.json` (`<USER_HOME>`, schéma v2, cap strict `<= 128 Ko`, zéro texte privé).
+- [x] Tests envoi bug report (mock HTTP `/health`, `201`, `500`, timeout, URL vide → secours hors-ligne Markdown/JSON ; *test réel Worker en attente du déploiement `4.3`*).
+- [x] Tests générateur d'aide IA (`docs/AIDE_IA.md` couvre les 16 codes `TUX-*`, 0 secret / 0 texte rédigé / 0 liste noire / 0 nom d'utilisateur, encodages LF & UTF-8 BOM vérifiés).
+- [x] Suite complète `unittest` (**134/134 OK** en 23,75 s) + CLI `main.py --version` (`0.5.0-dev`) & `--diagnose` JSON valide (`auto_check_updates: true`, `update_check_interval_hours: 12`, `bug_report_worker_configured: false`, 0 secret).
 
 #### Questions rapides à poser (Prompt 1 → Prompt 2)
 - **Q4.1** — Lors d'un rapport de bug envoyé par un proche, veux-tu proposer un champ facultatif *« Votre prénom ou moyen de vous recontacter (optionnel) »* pour savoir quel proche a eu le bug ? (`A: Oui, optionnel et clairement indiqué` / `B: Non, 100 % anonyme`)
-- **Q4.2** — Pour le bouton **« Aide (mon IA) »**, quelle IA veux-tu afficher en premier choix par défaut dans la petite fenêtre ? (`A: ChatGPT (pré-rempli auto)` / `B: Laisser 4 boutons égaux : ChatGPT, Gemini, Claude, Copier pour une autre IA`)
+- **Q4.2** — Pour le bouton **« Aide (mon IA) »**, quelle IA veux-tu afficher en premier choix par défaut dans la petite fenêtre ? (`A: Laisser 4 boutons égaux : ChatGPT, Gemini, Claude, Copier pour une autre IA (recommandé)` / `B: ChatGPT mis en avant (pré-rempli auto)`)
 - **Q4.3** — Pour la vérification des mises à jour au démarrage : fréquence maximale ? (`A: 1 fois toutes les 12 h (recommandé)` / `B: 1 fois par jour` / `C: À chaque ouverture`)
-- **Q4.4** — As-tu déjà un compte Cloudflare prêt pour déployer le Worker (gratuit, ~2 minutes) ? (`Oui` / `Pas encore, guide-moi`)
-- *(L'IA ajoutera ici d'autres questions rapides.)*
+- **Q4.4** — As-tu déjà un compte Cloudflare prêt pour déployer le Worker (gratuit, ~2 minutes) ? (`A: Oui, prêt à déployer maintenant` / `B: Pas encore, guide-moi à l'affinage` / `C: Plus tard au Palier 9`)
+- **Q4.5** — Pour la vérification des mises à jour GitHub : faut-il proposer aussi les pré-releases (bêtas proches) en option avancée ou uniquement les versions stables ? (`A: Stables par défaut + case "Inclure les bêtas" en mode avancé (recommandé)` / `B: Stables uniquement`)
+- **Q4.6** — Lors d'un transfert **QR Code (clés seules)** ou **Synchro Wi-Fi** vers un appareil qui a déjà des clés : comportement par défaut ? (`A: Fusionner sans écraser les clés existantes (actuel, recommandé)` / `B: Demander à chaque fois : Fusionner ou Remplacer`)
+- **Q4.7** — Après un crash capturé par le Crash Guard (`last_crash.json`), comment avertir l'utilisateur au prochain démarrage ? (`A: Fenêtre simple proposant "Envoyer le rapport / Voir ce qui part / Ignorer" (recommandé)` / `B: Petite notification discrète sans bloquer l'accueil`)
 
 #### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
 *(Vide — à remplir après les réponses de l'utilisatrice)*
@@ -622,3 +624,4 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | 2026-12-27 | Palier 3 — Prompt 2 (réponses rapides enregistrées) | Consignation `Q3.1` à `Q3.8` dans `ROADMAP_V05.md` | 7/8 réponses confirment les choix actuels ; **ajustement clé `Q3.2`** : déclencher le mode économie batterie **uniquement lorsque le mode économie de Windows/Linux est activé** (plus à 20 % fixe). Prêt pour `go affinage`. |
 | 2026-12-27 | Palier 3 — Prompt 3 (`go` / affinage & clôture, intégré dans `v0.5`) | `battery_saver_os_only = True` par défaut (`config.py`, `routing.py`, `telemetry.py`, config portable), repli automatique Vulkan → CPU (`-ngl 0`) dans `LocalLlamaRuntime.ensure_started()`, tests enrichis (`--fail-vulkan`, `battery_saver_os_only` True/False), fusion `--ff-only` dans `v0.5` | Palier 3 marqué `[x] Validé & affiné` après **121/121 tests Python OK**, Grammalecte réel **15/15**, et CLI `--version`/`--diagnose` OK (`battery_saver_os_only: true`, `hardware`, `network`, `local_ai`, 0 secret). `main` reste intacte sur `v0.4.0`. Prêt pour `go palier 4`. |
 | 2026-12-27 | Audit pro & durcissement Paliers 2 & 3 (branche `v0.5`) | Correctifs ciblés : `surgical_patch.py` (`<think>`, `<texte>`, CRLF), `natural_style.py` (`orig_noprot`, frontières `\r\n` incises, puces vides, `<texte ...>`), `config.py` (`_safe_int`, symétrie `CLASSIC→DEFAULT`), `http_transport.py` (`trust_env`), `local_runtime.py` (`shutil.copyfileobj`, symlinks/hardlinks TAR relatifs sûrs, `_start_lock`, `stderr` post-join, loopback `trust_env=False`, note repli CPU, `get_local_ai_status_snapshot`), `routing.py` (propagation `natural_style_cleanup`, garde `has_heavy_local` batterie), `network_probe.py` (`LC_ALL=C` + tokens FR `nmcli`), `hardware_probe.py` (`card\d+`, `shutil.which("powerprofilesctl")`), `model_downloader.py` (valid. `Content-Range`, troncature silencieuse, refus `target=="."`), `grammalecte_engine.py` (`importlib.util`, glob sous-dossier, purge `sys.modules` obsolète, protection dictionnaire multi-mots, bornes avant `sValue`), `telemetry.py`/`controller.py`/`feedback_ui.py`/`main.py`/`flake.nix` (`CREDITS.md`, pools secrets `--diagnose`, toast reformulation Grammalecte, `local_ai_manager`) + 2 tests de non-régression dans `tests/test_v05.py` | Passe d'audit complète Paliers 2 & 3 sans toucher `CREDITS.md` (édition locale utilisatrice). |
+| 2026-12-27 | Palier 4 — Prompt 1 (`go palier 4`, branche `v05/p4-updater-crash-qr-help`) | Refonte `updater.py` (SemVer 2.0.0 strict, `GitHubUpdateChecker`, cache ETag 12 h, `304`, silencieux hors-ligne, `SHA256SUMS.txt` + garde 4G), création `bug_reporter.py` (schéma v2 `AlaarYo/Tuxthographe-reports`, cap `<= 128 Ko`, client Worker + secours `.md`/`.json`), `crash_guard.py` (hooks `sys`/`threading`/`Tk`, `BreadcrumbRecorder`, `last_crash.json` sanitisé `<USER_HOME>`), `qr_transfer.py` (AES-256-GCM + PBKDF2 300k + PIN 6 chiffres, `segno`, vecteur interop Kotlin 188 o, `LanSyncServer` éphémère 2 min usage unique), `ai_help.py` + `docs/AIDE_IA.md` (16 codes `TUX-*`), `docs/GUIDE_WORKER_REPORTS.md` + `installers/reports/deploy_worker.ps1` (UTF-8 BOM), câblage `main.py`/`controller.py`/`ui.py`/`config.py`/`telemetry.py`, `requirements.txt`/`flake.nix`/`shell.nix` (`cryptography`, `segno`, `docs`), 11 nouveaux tests dans `tests/test_v05.py` | **134/134 tests Python OK** (23,75 s) + CLI `main.py --version` (`0.5.0-dev`) & `--diagnose` JSON valide (0 secret). Déploiement live du Worker (`4.3`) prêt dès réponse `Q4.4`. `CREDITS.md` laissé intact. Questions `Q4.1` à `Q4.7` prêtes. |
