@@ -65,7 +65,13 @@ if (-not $TestOnly) {
     if (-not $WorkerDir) {
         $tmpDir = Join-Path $env:TEMP ("tuxthographe-reports-deploy-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
         Write-Host "Clonage de AlaarYo/Tuxthographe-reports dans $tmpDir..." -ForegroundColor Cyan
-        gh repo clone AlaarYo/Tuxthographe-reports $tmpDir
+        if (Get-Command git -ErrorAction SilentlyContinue) {
+            git clone https://github.com/AlaarYo/Tuxthographe-reports.git $tmpDir
+        } elseif (Get-Command gh -ErrorAction SilentlyContinue) {
+            gh repo clone AlaarYo/Tuxthographe-reports $tmpDir
+        } else {
+            throw "git (ou gh) est requis pour cloner AlaarYo/Tuxthographe-reports."
+        }
         $WorkerDir = Join-Path $tmpDir "worker"
     }
 
