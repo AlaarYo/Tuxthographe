@@ -116,6 +116,15 @@ class ThemePalette:
     diff_ins_fg: str
     diff_eq_fg: str
 
+    badge_cloud_bg: str
+    badge_cloud_fg: str
+    badge_local_bg: str
+    badge_local_fg: str
+    badge_classic_bg: str
+    badge_classic_fg: str
+    badge_offline_bg: str
+    badge_offline_fg: str
+
     focus_ring: str
     toast_styles: dict[str, tuple[str, str, str, str]]  # kind -> (accent, bg, border, fg)
 
@@ -161,6 +170,14 @@ LIGHT_PALETTE = ThemePalette(
     diff_ins_bg="#DCFCE7",
     diff_ins_fg="#166534",
     diff_eq_fg="#111827",
+    badge_cloud_bg="#DBEAFE",
+    badge_cloud_fg="#1E3A8A",
+    badge_local_bg="#DCFCE7",
+    badge_local_fg="#14532D",
+    badge_classic_bg="#FEF3C7",
+    badge_classic_fg="#78350F",
+    badge_offline_bg="#E2E8F0",
+    badge_offline_fg="#1E293B",
     focus_ring="#1D4ED8",
     toast_styles={
         "working": ("#1D4ED8", "#EFF6FF", "#93C5FD", "#1E3A8A"),
@@ -212,6 +229,14 @@ DARK_PALETTE = ThemePalette(
     diff_ins_bg="#0E3220",
     diff_ins_fg="#BBF7D0",
     diff_eq_fg="#F1F5F9",
+    badge_cloud_bg="#172554",
+    badge_cloud_fg="#BFDBFE",
+    badge_local_bg="#0F291A",
+    badge_local_fg="#86EFAC",
+    badge_classic_bg="#332205",
+    badge_classic_fg="#FDE68A",
+    badge_offline_bg="#262C36",
+    badge_offline_fg="#E2E8F0",
     focus_ring="#60A5FA",
     toast_styles={
         "working": ("#93C5FD", "#172554", "#3B82F6", "#EFF6FF"),
@@ -263,6 +288,14 @@ HIGH_CONTRAST_PALETTE = ThemePalette(
     diff_ins_bg="#064E29",
     diff_ins_fg="#FFFFFF",
     diff_eq_fg="#FFFFFF",
+    badge_cloud_bg="#0A193A",
+    badge_cloud_fg="#FFFFFF",
+    badge_local_bg="#052E16",
+    badge_local_fg="#FFFFFF",
+    badge_classic_bg="#422006",
+    badge_classic_fg="#FFFFFF",
+    badge_offline_bg="#1F1F23",
+    badge_offline_fg="#FFFFFF",
     focus_ring="#FDE047",
     toast_styles={
         "working": ("#93C5FD", "#0A0A0A", "#93C5FD", "#FFFFFF"),

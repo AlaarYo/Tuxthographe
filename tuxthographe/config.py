@@ -621,6 +621,9 @@ class AppConfig:
     include_prerelease_updates: bool = False
     ignored_update_version: str = ""
     bug_report_worker_url: str = ""
+    advanced_mode: bool = False
+    wizard_completed: bool = False
+    tray_hint_shown: bool = False
     personal_dictionary: list[str] = field(default_factory=lambda: ["Tuxthographe"])
     profiles: list[ContextProfile] = field(default_factory=default_profiles)
     profiles_schema_version: int = PROFILES_SCHEMA_VERSION
@@ -685,6 +688,9 @@ class AppConfig:
         self.include_prerelease_updates = bool(self.include_prerelease_updates)
         self.ignored_update_version = str(self.ignored_update_version or "").strip()
         self.bug_report_worker_url = str(self.bug_report_worker_url or "").strip()
+        self.advanced_mode = bool(self.advanced_mode)
+        self.wizard_completed = bool(self.wizard_completed)
+        self.tray_hint_shown = bool(self.tray_hint_shown)
         self.provider_fallback_order = _normalize_fallback_order(self.provider_fallback_order)
         self.privacy_blacklist_apps = _clean_token_list(
             self.privacy_blacklist_apps, DEFAULT_PRIVACY_BLACKLIST_APPS
@@ -1091,6 +1097,12 @@ class AppConfig:
         except (TypeError, ValueError):
             toast_duration_scale = 1.0
 
+        has_existing_keys = bool(decrypted_legacy_key or decrypted_keys or decrypted_pools)
+        if "wizard_completed" in data:
+            wizard_completed = bool(data.get("wizard_completed"))
+        else:
+            wizard_completed = has_existing_keys
+
         return cls(
             api_key=decrypted_legacy_key,
             active_provider=active_provider,
@@ -1159,6 +1171,9 @@ class AppConfig:
             include_prerelease_updates=bool(data.get("include_prerelease_updates", False)),
             ignored_update_version=str(data.get("ignored_update_version", "") or "").strip(),
             bug_report_worker_url=str(data.get("bug_report_worker_url", "") or "").strip(),
+            advanced_mode=bool(data.get("advanced_mode", False)),
+            wizard_completed=wizard_completed,
+            tray_hint_shown=bool(data.get("tray_hint_shown", False)),
             personal_dictionary=dictionary,
             profiles=profiles,
             profiles_schema_version=PROFILES_SCHEMA_VERSION,
@@ -1282,6 +1297,7 @@ def import_portable_config(current: AppConfig, raw_data: dict[str, Any]) -> tupl
         "auto_check_updates",
         "update_check_interval_hours",
         "include_prerelease_updates",
+        "advanced_mode",
         "personal_dictionary",
         "profiles",
         "profiles_schema_version",
@@ -1315,6 +1331,8 @@ def import_portable_config(current: AppConfig, raw_data: dict[str, Any]) -> tupl
     base["start_with_windows"] = current.start_with_windows
     base["local_models_dir"] = current.local_models_dir
     base["ignored_update_version"] = current.ignored_update_version
+    base["wizard_completed"] = current.wizard_completed
+    base["tray_hint_shown"] = current.tray_hint_shown
     incoming_worker = str(raw_data.get("bug_report_worker_url", "") or "").strip()
     base["bug_report_worker_url"] = incoming_worker or current.bug_report_worker_url
 

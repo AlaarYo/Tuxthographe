@@ -3246,5 +3246,253 @@ class TestPalier4AIHelpAndPackaging(unittest.TestCase):
             self.assertNotIn(b"\r\n", raw, f"{nix_rel} doit rester en LF strict")
 
 
+class TestPalier5UIAndWizard(unittest.TestCase):
+    """Tests autonomes Palier 5 : WCAG badges, helpers, config v0.5 & smoke GUI CustomTkinter."""
+
+    def test_p5_badge_colors_meet_wcag_aa_and_aaa(self) -> None:
+        from tuxthographe.theme import ALL_PALETTES, contrast_ratio
+
+        for name, pal in ALL_PALETTES.items():
+            target = 7.0 if name == "high_contrast" else 4.5
+            for label, fg, bg in [
+                ("badge_cloud", pal.badge_cloud_fg, pal.badge_cloud_bg),
+                ("badge_local", pal.badge_local_fg, pal.badge_local_bg),
+                ("badge_classic", pal.badge_classic_fg, pal.badge_classic_bg),
+                ("badge_offline", pal.badge_offline_fg, pal.badge_offline_bg),
+            ]:
+                with self.subTest(palette=name, pair=label):
+                    ratio = contrast_ratio(fg, bg)
+                    self.assertGreaterEqual(ratio, target, f"{name} {label}: {ratio:.2f} < {target}")
+
+    def test_p5_ui_helpers_and_engine_badges(self) -> None:
+        from types import SimpleNamespace
+        from tuxthographe.config import AppConfig
+        from tuxthographe.ui import (
+            compute_engine_badge,
+            detect_provider_from_key,
+            format_hotkey_fr,
+        )
+        from tuxthographe.ui.helpers import mask_api_key
+
+        self.assertEqual(detect_provider_from_key("AIzaSyFakeKey1234567890")[0], "gemini")
+        self.assertEqual(detect_provider_from_key("sk-ant-FakeKey1234567890")[0], "claude")
+        self.assertEqual(detect_provider_from_key("gsk_FakeKey1234567890")[0], "openai_compatible")
+        self.assertEqual(detect_provider_from_key("sk-or-FakeKey1234567890")[0], "openai_compatible")
+        self.assertEqual(detect_provider_from_key("sk-FakeKey1234567890")[0], "openai_compatible")
+        self.assertIsNone(detect_provider_from_key("abc"))
+
+        self.assertEqual(format_hotkey_fr("Ctrl+Shift+Space"), ["Ctrl", "Maj", "Espace"])
+        self.assertEqual(format_hotkey_fr("Ctrl+Alt+Space"), ["Ctrl", "Alt", "Espace"])
+        self.assertEqual(mask_api_key("AIzaSy1234567890WXYZ"), "AIza…WXYZ")
+
+        cfg_empty = AppConfig(routing_policy="auto")
+        b_offline = compute_engine_badge(cfg_empty)
+        self.assertEqual(b_offline.kind, "offline")
+
+        cfg_cloud = AppConfig(routing_policy="auto")
+        cfg_cloud.set_provider_api_key("gemini", "AIzaFakeCloud1234567890")
+        b_cloud = compute_engine_badge(cfg_cloud)
+        self.assertEqual(b_cloud.kind, "cloud")
+        self.assertIn("Gemini", b_cloud.label)
+
+        b_paused = compute_engine_badge(cfg_cloud, is_paused=True)
+        self.assertEqual(b_paused.symbol, "⏸")
+
+        fake_ctrl_local = SimpleNamespace(
+            local_ai=SimpleNamespace(
+                local_llm=SimpleNamespace(is_available=lambda: True, model_id="qwen3-1.7b-q4km"),
+                grammalecte=SimpleNamespace(is_available=lambda: True),
+            )
+        )
+        cfg_priv = AppConfig(routing_policy="private_strict")
+        b_local = compute_engine_badge(cfg_priv, controller=fake_ctrl_local)
+        self.assertEqual(b_local.kind, "local")
+        self.assertIn("Qwen3", b_local.label)
+
+        fake_ctrl_gram = SimpleNamespace(
+            local_ai=SimpleNamespace(
+                local_llm=SimpleNamespace(is_available=lambda: False, model_id=""),
+                grammalecte=SimpleNamespace(is_available=lambda: True),
+            )
+        )
+        b_classic = compute_engine_badge(cfg_priv, controller=fake_ctrl_gram)
+        self.assertEqual(b_classic.kind, "classic")
+        self.assertIn("Grammalecte", b_classic.label)
+
+        # Double encodage couleur + symbole : tous les symboles d'état sont distincts
+        self.assertEqual(
+            len({b_cloud.symbol, b_local.symbol, b_classic.symbol, b_offline.symbol, b_paused.symbol}),
+            5,
+        )
+
+    def test_p5_config_ui_flags_migration_and_portability(self) -> None:
+        from tuxthographe.config import AppConfig, export_portable_config, import_portable_config
+
+        fresh = AppConfig.from_dict({})
+        self.assertFalse(fresh.advanced_mode)
+        self.assertFalse(fresh.wizard_completed)
+        self.assertFalse(fresh.tray_hint_shown)
+
+        migrated_v04 = AppConfig.from_dict({"api_key": "AIzaLegacyV04Key123456"})
+        self.assertTrue(migrated_v04.wizard_completed)
+        self.assertFalse(migrated_v04.advanced_mode)
+
+        src = AppConfig(advanced_mode=True, wizard_completed=True, tray_hint_shown=True)
+        exp = export_portable_config(src)
+        self.assertTrue(exp["advanced_mode"])
+
+        dst = AppConfig(advanced_mode=False, wizard_completed=False, tray_hint_shown=False)
+        merged, _ignored = import_portable_config(dst, exp)
+        self.assertTrue(merged.advanced_mode)
+        # États locaux à la machine préservés
+        self.assertFalse(merged.wizard_completed)
+        self.assertFalse(merged.tray_hint_shown)
+
+    def test_p5_gui_smoke_simple_advanced_wizard_tray_themes_and_modals(self) -> None:
+        import os
+        import queue
+        import tempfile
+        from unittest.mock import MagicMock, patch
+
+        from tuxthographe.config import AppConfig, load_config
+        from tuxthographe.controller import TuxthographeController
+        from tuxthographe.ui import ADVANCED_NAV_ITEMS, SIMPLE_NAV_ITEMS, TuxthographeApp
+        from tuxthographe.ui.modals import (
+            AIHelpModal,
+            CrashReportModal,
+            ErrorCatalogModal,
+            QRTransferModal,
+            UpdateAvailableModal,
+        )
+        from tuxthographe.updater import UpdateCheckResult
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            with patch.dict(os.environ, {"TUXTHOGRAPHE_CONFIG_PATH": str(cfg_path)}):
+                cfg = AppConfig(
+                    wizard_completed=False,
+                    advanced_mode=False,
+                    tray_hint_shown=False,
+                    auto_check_updates=False,
+                )
+                q: "queue.Queue[tuple[str, object]]" = queue.Queue()
+                mock_ops = MagicMock()
+                mock_ops.IS_PLATFORM_MODULE = False
+                mock_ops.GlobalHotkeyManager.return_value.start.return_value = []
+                ctrl = TuxthographeController(config=cfg, ui_queue=q, ops_module=mock_ops)
+                app = TuxthographeApp(config=cfg, controller=ctrl, ui_queue=q, enable_tray=False)
+                try:
+                    app.root.withdraw()
+                    app.root.update()
+
+                    # Mode Simple : exactement 4 vues visibles
+                    self.assertEqual(
+                        app.get_visible_nav_ids(),
+                        [pid for pid, _, _ in SIMPLE_NAV_ITEMS],
+                    )
+                    self.assertEqual(len(app.get_visible_nav_ids()), 4)
+
+                    # Parcours des 4 vues simples
+                    for pid in app.get_visible_nav_ids():
+                        app.show_page(pid)
+                        app.root.update()
+
+                    # Bascule Mode Avancé : 7 vues visibles
+                    app.set_advanced_mode(True)
+                    app.root.update()
+                    self.assertEqual(
+                        app.get_visible_nav_ids(),
+                        [pid for pid, _, _ in SIMPLE_NAV_ITEMS + ADVANCED_NAV_ITEMS],
+                    )
+                    self.assertEqual(len(app.get_visible_nav_ids()), 7)
+                    for pid in ("modes", "context", "debug"):
+                        app.show_page(pid)
+                        app.root.update()
+
+                    # Retour Mode Simple
+                    app.set_advanced_mode(False)
+                    app.root.update()
+                    self.assertEqual(len(app.get_visible_nav_ids()), 4)
+
+                    # Tutoriel 4 étapes : En ligne + auto-détection + auto-save immédiat
+                    app.open_wizard()
+                    wiz = app._wizard
+                    self.assertIsNotNone(wiz)
+                    assert wiz is not None
+                    wiz.withdraw()
+                    wiz.update()
+                    self.assertEqual(wiz.current_step, 1)
+                    wiz.go_to_step(2)
+                    wiz._wiz_key_entry.insert(0, "AIzaSmokeTestKey1234567890")
+                    wiz._save_and_test_wiz_key()
+                    self.assertEqual(app.config.active_provider, "gemini")
+                    self.assertTrue(app.config.get_stored_api_key("gemini").startswith("AIzaSmoke"))
+                    # Test aussi le rendu de la branche Hors-ligne étape 2
+                    wiz.chosen_branch = "offline"
+                    wiz.go_to_step(2)
+                    wiz.update()
+                    wiz.chosen_branch = "online"
+                    wiz.go_to_step(3)
+                    wiz.go_to_step(4)
+                    wiz._finish()
+                    app.root.update()
+                    self.assertTrue(app.config.wizard_completed)
+                    self.assertTrue(load_config(cfg_path).wizard_completed)
+
+                    # 1re fermeture vers tray (tray simulé)
+                    app._enable_tray = True
+                    app.hide_to_tray()
+                    self.assertTrue(app.config.tray_hint_shown)
+                    self.assertTrue(load_config(cfg_path).tray_hint_shown)
+                    app._enable_tray = False
+
+                    # 4 thèmes WCAG + 4 échelles d'affichage
+                    for theme in ("light", "dark", "high_contrast", "system"):
+                        app.set_theme_mode(theme)
+                        app.root.update()
+                    for scale in (0.9, 1.0, 1.15, 1.3):
+                        app.set_ui_scale(scale)
+                        app.root.update()
+
+                    # 5 modales principales
+                    err_m = app.open_error_modal("TUX-PRIV-BLOCK")
+                    self.assertIsInstance(err_m, ErrorCatalogModal)
+                    self.assertIsNotNone(err_m.install_offline_btn)
+                    err_m.destroy()
+
+                    crash_m = app.open_bug_report_modal()
+                    self.assertIsInstance(crash_m, CrashReportModal)
+                    self.assertFalse(crash_m.has_contact_field)
+                    crash_m.destroy()
+
+                    qr_m = app.open_qr_modal()
+                    self.assertIsInstance(qr_m, QRTransferModal)
+                    self.assertEqual(len(qr_m.pin), 6)
+                    qr_m._close()
+
+                    ai_m = app.open_ai_help_modal(current_screen="Accueil")
+                    self.assertIsInstance(ai_m, AIHelpModal)
+                    self.assertFalse(ai_m.has_external_ai_buttons)
+                    self.assertIn("Tuxthographe", ai_m.copied_prompt)
+                    ai_m.destroy()
+
+                    upd_m = UpdateAvailableModal(
+                        app.root,
+                        UpdateCheckResult(
+                            status="update_available",
+                            current_version="0.5.0-dev",
+                            latest_version="0.5.1",
+                            update_available=True,
+                            release_notes="Corrections mineures.",
+                        ),
+                        app.config,
+                        palette=app.palette,
+                        ico_path=app.ico_path,
+                    )
+                    upd_m.destroy()
+                finally:
+                    app.quit_app(force=True)
+
+
 if __name__ == "__main__":
     unittest.main()

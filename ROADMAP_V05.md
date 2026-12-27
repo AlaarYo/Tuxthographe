@@ -90,7 +90,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | **2** | Style Humain Naturel & Anti-Détection IA (Socle + Tests + 2 Voies) | `[x] Validé & affiné` | ~15–40 Mo | Orchestrator (Neon High) |
 | **3** | Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (PC) | `[x] Validé & affiné` | ~60–150 Mo *(+1,2–2,5 Go si test réel GGUF)* | Orchestrator (Neon High) |
 | **4** | Auto-MAJ GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (PC) | `[x] Validé & affiné` | ~30–80 Mo | Orchestrator (Neon High) |
-| **5** | Refonte UI Desktop Modulaire, Mode Simple/Avancé & Tutoriel 4 Étapes | `[ ] À faire` | ~10–30 Mo | Orchestrator (Neon High) |
+| **5** | Refonte UI Desktop Modulaire, Mode Simple/Avancé & Tutoriel 4 Étapes | `[~] Codé — en attente de réponses` | ~10–30 Mo | Orchestrator (Neon High) |
 | **6** | Refonte Android : Clavier Anti-Reboot, Multi-Clés, QR, MAJ, Bug Report & Tuto | `[ ] À faire` | ~50–250 Mo | Orchestrator (Neon High / Carbon) |
 | **7** | IA Locale Android Complète (Grammalecte QuickJS, SD, `WorkManager`, `:llm`) | `[ ] À faire` | ~100–400 Mo *(+1,2 Go si test réel SLM)* | Orchestrator (Neon High / Carbon) |
 | **8** | Passe Finale UX, Tutoriel & « Test Yeux Neufs » (Desktop + Android) | `[ ] À faire` | ~10–30 Mo | Orchestrator (Neon High) |
@@ -388,28 +388,28 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 ---
 
 ### PALIER 5 — Refonte Complète de l'UI Desktop (Modulaire, Mode Simple/Avancé & Tutoriel 4 Étapes)
-- **Statut :** `[ ] À faire`
+- **Statut :** `[~] Codé — en attente de réponses`
 - **Branche cible :** `v05/p5-desktop-ui-wizard`
 
 #### Ce qui est à faire
-- [ ] **5.1** **Éclatement complet du monolithe `ui.py` (2 704 lignes) en package `tuxthographe/ui/`** :
+- [x] **5.1** **Éclatement complet du monolithe `ui.py` (2 704 lignes) en package `tuxthographe/ui/`** :
   - `app.py` (shell principal, barre latérale, badge moteur permanent, vérif MAJ non bloquante).
   - `wizard.py` (Tutoriel interactif 4 étapes).
   - `views/` (`home.py`, `engines_keys.py`, `local_ai.py`, `history.py`, `settings.py`, `modes_advanced.py`, `contexts_advanced.py`, `diagnostics.py`).
-  - `modals.py` (Erreur riche `TUX-*`, Crash report au redémarrage, Transfert QR + PIN, Aide IA, Mise à jour disponible).
+  - `modals.py` (Erreur riche `TUX-*`, Crash report au redémarrage, Transfert QR + PIN, Aide IA, Mise à jour disponible, Alerte 4G).
   - Conservation du helper `_apply_window_icon` (`win.after(250, ...)`) pour Windows CustomTkinter.
-- [ ] **5.2** **Mode Simple par défaut (4 vues propres, zéro jargon) vs `Afficher les options avancées`** :
+- [x] **5.2** **Mode Simple par défaut (4 vues propres, zéro jargon) vs `Afficher les options avancées`** :
   - **1. Accueil** : badge d'état moteur permanent (`✓ Prêt · Cloud Gemini`, `Local · Qwen3`, `Classique · Grammalecte`, `Hors-ligne`), 2 cartes raccourcis avec touches visuelles FR (`Ctrl` + `Maj` + `Espace` / `Ctrl` + `Alt` + `Espace`), Zone d'essai simplifiée (`Corriger`, `Reformuler`, `Voir les changements / Texte final`, `Copier`, `Annuler le dernier`), bouton `Transférer vers mon téléphone (QR)`, lien `Revoir le tutoriel`.
   - **2. Moteur & Clés** : choix simple (*Automatique / En ligne / Hors-ligne*), gestionnaire multi-clés (+ guide 1-clic Google AI Studio/Anthropic + collage intelligent auto-détectant `AIza…`, `sk-ant-…`, `gsk_…`, `sk-…` + QR Code), panneau Hors-ligne (palier recommandé, choix dossier stockage + espace libre, téléchargement intégré avec barre de progression/Pause/Annuler + alerte 4G/limitée + notif système).
   - **3. Historique** : recherche, filtre (`Tout` / `Corrections` / `Reformulations`), diff lisible sans jetons techniques, `Copier l'original` / `Copier le corrigé` (+ bouton 1-clic *« Ajouter à mon empreinte de style »* si activé).
   - **4. Réglages** : Confort & Accessibilité (4 thèmes WCAG, taille 90–130 %, sons discrets, durée bulles), **Style naturel anti-tics IA** avec explication pédagogique claire (+ Voie A/B), Mots intouchables, Liste noire Confidentialité (*« Applications toujours hors-ligne »*), Démarrage auto, Mises à jour (1 bouton), **Aide (mon IA)** (*copie du prompt seul sur PC, sans liens vers des sites d'IA*, `Q4.2`), **Signaler un bug** (*100 % anonyme*, `Q4.1`), notification discrète si crash récent (`Q4.7`), et interrupteur **`Afficher les options avancées`** (révélant LLM externe/Ollama/LAN, prompts bruts, températures, profils/regex, Zéro Sélection, case *Inclure les bêtas*, Diagnostic & traces).
-- [ ] **5.3** **Tutoriel interactif 4 étapes au premier lancement** :
+- [x] **5.3** **Tutoriel interactif 4 étapes au premier lancement** :
   - Barre d'étape (`1 / 4`), bouton `Précédent`, lien discret `Passer pour l'instant`, bouton accessibilité **`A+` / Contraste élevé** dès l'écran 1, bouton **`Aide (mon IA)`** sur les étapes sensibles, relançable à tout moment.
   - **Étape 1** : Bienvenue + choix *IA en ligne (recommandé)* vs *Hors-ligne sans compte* (résultat sonde matériel en français simple).
   - **Étape 2** : Clé API (bouton `1. Ouvrir Google AI Studio` + `2. Coller ma clé` avec auto-détection + test + **sauvegarde immédiate** `✓ Clé validée !`) OU Modèle hors-ligne (choix stockage + alerte 4G + téléchargement intégré non bloquant).
   - **Étape 3** : Découverte des 2 raccourcis clavier en touches visuelles FR (modifiables sur place + assistant Wayland si Linux) + case démarrage auto.
   - **Étape 4** : Essai en vrai sur une phrase pré-remplie (`Ctrl+Maj+Espace` en direct) + encart repère barre des tâches + bouton `Commencer` + raccourci `Configurer aussi mon téléphone (QR)`.
-- [ ] **5.4** **Corrections UX critiques identifiées à l'audit** :
+- [x] **5.4** **Corrections UX critiques identifiées à l'audit** :
   - **Sauvegarde automatique immédiate** pour toute clé validée, le tutoriel et les réglages simples (`Enregistré ✓`) — fini la perte de clé si on ferme sans cliquer `Enregistrer` !
   - **Notification unique à la 1re fermeture (`✕`) vers le tray** (`tray_hint_shown=True`) expliquant que Tuxthographe continue près de l'horloge.
   - Pastille & tooltip du tray (`tray_icon.py`) et toast (`toast.py`) reflétant toujours le moteur actif (couleur + symbole/texte distinct pour daltonisme).
@@ -420,20 +420,21 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 - **Piège évité :** Cacher la sauvegarde derrière un bouton en bas à droite après `Tester la connexion ✓`. → **Meilleure technique :** Auto-save immédiat avec indicateur `Enregistré ✓`.
 
 #### Tests autonomes à exécuter avant de rendre la main
-- [ ] Audit mathématique WCAG AA (≥ 4,5:1) et AAA Contraste élevé (≥ 7:1) sur 100 % des paires de couleurs (y compris nouveaux badges moteur et alertes).
-- [ ] **Smoke test GUI CustomTkinter réel automatisé** :
+- [x] Audit mathématique WCAG AA (≥ 4,5:1) et AAA Contraste élevé (≥ 7:1) sur 100 % des paires de couleurs (y compris nouveaux badges moteur et alertes).
+- [x] **Smoke test GUI CustomTkinter réel automatisé** :
   - Lancement config vierge → ouverture auto Tutoriel 4 étapes, test parcours En ligne + Hors-ligne + auto-détection clé + sauvegarde immédiate.
   - Vérification Mode Simple (4 vues uniquement, 0 widget avancé visible) puis bascule Mode Avancé (toutes vues visibles).
   - Test 1re fermeture vers tray (`tray_hint_shown` passe à `True`).
   - Test 4 thèmes + échelles `0.9` / `1.0` / `1.15` / `1.3` + modales QR, Erreur `TUX-*`, Crash, MAJ, Aide IA.
-- [ ] Vérification `main.py --version` et `main.py --diagnose` (JSON valide, 0 secret).
+- [x] Vérification `main.py --version` (`0.5.0-dev`) et `main.py --diagnose` (JSON valide, 0 secret) + suite complète **`138/138 OK`** (37,69 s).
 
 #### Questions rapides à poser (Prompt 1 → Prompt 2)
 - **Q5.1** — Préfères-tu que le badge moteur actif dans la barre latérale/Accueil affiche : `A: Le nom simple ("Cloud · Gemini", "Hors-ligne · Classique")` ou `B: Le nom du modèle exact aussi ("Cloud · Gemini Flash")` ?
 - **Q5.2** — Quand l'utilisatrice ou un proche appuie sur `✕` (fermer la fenêtre) : `A: Réduire dans le tray (avec bulle explicative la 1re fois, recommandé)` ou `B: Demander au 1er clic s'il préfère réduire ou quitter` ?
 - **Q5.3** — Dans le Tutoriel Étape 2 (En ligne), veux-tu afficher uniquement **Google Gemini (gratuit)** par défaut avec un lien discret *« J'ai une clé Claude / OpenAI / Mistral »* pour ne pas perdre les proches ? (`A: Oui, Gemini en avant + lien replié (recommandé)` / `B: Afficher Gemini et Claude côte à côte`)
 - **Q5.4** — Pour les sons discrets d'accessibilité : `A: Désactivés par défaut (activables en 1 clic)` / `B: Activés par défaut` ?
-- *(L'IA ajoutera ici d'autres questions rapides après le rendu GUI réel.)*
+- **Q5.5** — Dans la **Zone d'essai** de l'Accueil, quel affichage préfères-tu par défaut après une correction ? (`A: Voir les changements (diff surligné, recommandé)` / `B: Texte final directement`)
+- **Q5.6** — Dans l'**Historique**, veux-tu garder le bouton **`Effacer`** visible dès le Mode Simple ou le ranger uniquement dans le Mode Avancé pour éviter un clic accidentel ? (`A: Visible dès le Mode Simple avec confirmation (actuel)` / `B: Mode Avancé uniquement`)
 
 #### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
 *(Vide — à remplir après les réponses de l'utilisatrice)*
@@ -638,3 +639,4 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | 2026-12-27 | Palier 4 — Prompt 2 (réponses rapides enregistrées) | Consignation `Q4.1` à `Q4.7` dans `ROADMAP_V05.md` + ajustements Paliers 5 & 6 | Décisions clés : rapports **100 % anonymes** (`Q4.1`), **Aide IA** = copie du prompt seul sur PC / bouton de partage vers toutes les apps IA installées sur Android (`Q4.2`), vérif MAJ **à chaque ouverture avec cache ETag léger** (`Q4.3`), guidage Cloudflare au Prompt 3 (`Q4.4`), option avancée bêtas (`Q4.5`), fusion QR (`Q4.6`), notification crash discrète sans blocage (`Q4.7`). Prêt pour `go affinage`. |
 | 2026-12-27 | Palier 4 — Prompt 3 (`go affinage`, intégré dans `v0.5`) | Rapports **100 % anonymes** (retrait `reporter_contact` dans `bug_reporter.py`), **Aide IA PC** = copie presse-papier seule sans liens vers des sites d'IA (`ai_help.py`, retrait `ai_help_preferred_assistant` de `config.py`), vérif MAJ à chaque ouverture (`update_check_interval_hours = 0`, garde anti-rafale 300 s + `ETag` `304`), option avancée `include_prerelease_updates = False` (sélection de la plus haute pré-release SemVer), notification discrète non bloquante après crash dans `ui.py` (doublon `_poll_queue` corrigé), tests mis à jour & fusion `--ff-only` dans `v0.5` | Palier 4 marqué `[x] Validé & affiné` après **134/134 tests Python OK** (23,44 s) + CLI `--version`/`--diagnose` OK (`interval_h: 0`, `include_beta: false`, 0 secret). Guide Cloudflare fourni en 3 étapes pour déployer `4.3` dès que le compte est prêt. `CREDITS.md` laissé intact, `main` intacte sur `v0.4.0`. Prêt pour `go palier 5`. |
 | 2026-12-27 | Demande utilisatrice (post-Palier 4) | Report du déploiement live Cloudflare Worker vers le **Palier 9 (`9.6`)** | Le client, le guide (`docs/GUIDE_WORKER_REPORTS.md`) et le script (`installers/reports/deploy_worker.ps1`, corrigé pour `git clone`) sont prêts ; le déploiement effectif sur Cloudflare + branchement de l'URL `/report` est déplacé en `9.6` pour être fait avant la publication v0.5.0 sans risque d'oubli. |
+| 2026-12-27 | Palier 5 — Prompt 1 (`go palier 5`, branche `v05/p5-desktop-ui-wizard`) | Éclatement complet de `tuxthographe/ui.py` en package modulaire `tuxthographe/ui/` (`app.py`, `wizard.py`, `helpers.py`, `modals.py`, `views/` : 8 vues), Mode Simple (4 vues) / Mode Avancé (7 vues), badge moteur WCAG (couleur + symbole daltonisme) + `tray_icon.set_engine_label()`, auto-save immédiat, notification unique 1re fermeture tray (`tray_hint_shown`), flags `advanced_mode`/`wizard_completed` avec migration v0.4, 8 nouveaux tokens WCAG dans `theme.py`, 4 nouveaux tests Palier 5 dont smoke test GUI CustomTkinter réel dans `tests/test_v05.py` | **138/138 tests Python OK** (37,69 s) + CLI `main.py --version` (`0.5.0-dev`) & `--diagnose` JSON valide (0 secret). 3 petits détails d'intégration attrapés et corrigés pendant les tests (`return cls(` dupliqué dans `config.py`, `usage['free_bytes']`, signature `DebugReportsTab`). `CREDITS.md` laissé intact. Questions `Q5.1` à `Q5.6` prêtes. |
