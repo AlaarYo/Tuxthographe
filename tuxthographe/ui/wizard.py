@@ -347,30 +347,100 @@ class SetupWizard(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             card,
-            text="Connecter Google Gemini (gratuit)",
+            text="Connecter votre service d'IA en ligne",
             font=(UI_FONT, 18, "bold"),
             text_color=p.text_primary,
             anchor="w",
         ).pack(fill="x", padx=20, pady=(18, 4))
         ctk.CTkLabel(
             card,
-            text="Google propose une clé gratuite sans carte bancaire. Elle est enregistrée uniquement sur votre ordinateur.",
+            text="Choisissez Google Gemini (gratuit sans carte) ou Anthropic Claude. Votre clé reste chiffrée sur cet ordinateur.",
             font=(UI_FONT, 12),
             text_color=p.text_secondary,
             wraplength=640,
             justify="left",
             anchor="w",
-        ).pack(fill="x", padx=20, pady=(0, 14))
+        ).pack(fill="x", padx=20, pady=(0, 12))
 
-        ctk.CTkButton(
-            card,
-            text="1. Ouvrir Google AI Studio",
-            height=38,
-            fg_color=p.btn_secondary_bg,
-            hover_color=p.btn_secondary_hover,
-            text_color=p.btn_secondary_text,
-            command=lambda: webbrowser.open("https://aistudio.google.com/apikey"),
-        ).pack(anchor="w", padx=20, pady=(0, 14))
+        # Q5.3 : Google Gemini et Anthropic Claude affichés côte à côte
+        prov_grid = ctk.CTkFrame(card, fg_color="transparent")
+        prov_grid.pack(fill="x", padx=20, pady=(0, 14))
+        prov_grid.grid_columnconfigure((0, 1), weight=1, uniform="prov")
+
+        def _build_provider_card(
+            col: int,
+            pid: str,
+            title: str,
+            desc: str,
+            open_label: str,
+            url: str,
+        ) -> ctk.CTkFrame:
+            selected = self._selected_provider == pid
+            box = ctk.CTkFrame(
+                prov_grid,
+                fg_color=p.accent_subtle if selected else p.surface_alt,
+                corner_radius=10,
+                border_width=2 if selected else p.border_width,
+                border_color=p.accent if selected else p.border,
+            )
+            box.grid(row=0, column=col, sticky="nsew", padx=(0, 6) if col == 0 else (6, 0))
+            ctk.CTkLabel(
+                box,
+                text=("✓  " if selected else "") + title,
+                font=(UI_FONT, 14, "bold"),
+                text_color=p.accent_text if selected else p.text_primary,
+                anchor="w",
+            ).pack(fill="x", padx=14, pady=(12, 3))
+            ctk.CTkLabel(
+                box,
+                text=desc,
+                font=(UI_FONT, 11),
+                text_color=p.text_secondary,
+                wraplength=260,
+                justify="left",
+                anchor="w",
+            ).pack(fill="x", padx=14, pady=(0, 10))
+            btn_label = "✓ Gemini choisi" if (selected and pid == "gemini") else (
+                "✓ Claude choisi" if (selected and pid == "claude") else (
+                    "Choisir Gemini" if pid == "gemini" else "Choisir Claude"
+                )
+            )
+            ctk.CTkButton(
+                box,
+                text=btn_label,
+                height=32,
+                fg_color=p.accent if selected else p.btn_secondary_bg,
+                hover_color=p.accent_hover if selected else p.btn_secondary_hover,
+                text_color=p.text_on_accent if selected else p.btn_secondary_text,
+                command=lambda p_id=pid: self._select_wiz_provider(p_id),
+            ).pack(fill="x", padx=14, pady=(0, 6))
+            ctk.CTkButton(
+                box,
+                text=open_label,
+                height=28,
+                fg_color="transparent",
+                hover_color=p.surface_hover,
+                text_color=p.accent_text,
+                command=lambda u=url: webbrowser.open(u),
+            ).pack(fill="x", padx=14, pady=(0, 10))
+            return box
+
+        self._gemini_card = _build_provider_card(
+            0,
+            "gemini",
+            "Google Gemini (gratuit)",
+            "Clé gratuite sans carte bancaire via Google AI Studio.",
+            "Ouvrir Google AI Studio",
+            "https://aistudio.google.com/apikey",
+        )
+        self._claude_card = _build_provider_card(
+            1,
+            "claude",
+            "Anthropic Claude",
+            "Excellente plume française via la console Anthropic.",
+            "Ouvrir Anthropic Console",
+            "https://console.anthropic.com/settings/keys",
+        )
 
         ctk.CTkLabel(
             card,
@@ -417,10 +487,10 @@ class SetupWizard(ctk.CTkToplevel):
         )
         self._wiz_key_status.pack(fill="x", padx=20, pady=(4, 10))
 
-        # Lien discret repliable pour Claude / OpenAI / Mistral (Q5.3)
+        # Lien discret repliable pour OpenAI / Mistral / Groq (Q5.3)
         toggle_other = ctk.CTkButton(
             card,
-            text="▾ Masquer les autres services" if self._show_other_providers else "▸ J'ai une clé Claude / OpenAI / Mistral",
+            text="▾ Masquer les autres services" if self._show_other_providers else "▸ J'ai une autre clé (OpenAI / Mistral / Groq)",
             height=28,
             fg_color="transparent",
             hover_color=p.surface_hover,
@@ -433,16 +503,15 @@ class SetupWizard(ctk.CTkToplevel):
         if self._show_other_providers:
             other_box = ctk.CTkFrame(card, fg_color=p.surface_alt, corner_radius=8)
             other_box.pack(fill="x", padx=20, pady=(0, 16))
-            for pid, lbl in [("gemini", "Google Gemini"), ("claude", "Anthropic Claude"), ("openai_compatible", "OpenAI / Mistral / Groq")]:
-                rb_color = p.accent if self._selected_provider == pid else p.btn_secondary_bg
-                ctk.CTkButton(
-                    other_box,
-                    text=("✓ " if self._selected_provider == pid else "") + lbl,
-                    height=30,
-                    fg_color=rb_color,
-                    text_color=p.text_on_accent if self._selected_provider == pid else p.btn_secondary_text,
-                    command=lambda p_id=pid: self._select_wiz_provider(p_id),
-                ).pack(side="left", padx=8, pady=10)
+            selected_oai = self._selected_provider == "openai_compatible"
+            ctk.CTkButton(
+                other_box,
+                text=("✓ " if selected_oai else "") + "OpenAI / Mistral / Groq / OpenRouter",
+                height=30,
+                fg_color=p.accent if selected_oai else p.btn_secondary_bg,
+                text_color=p.text_on_accent if selected_oai else p.btn_secondary_text,
+                command=lambda: self._select_wiz_provider("openai_compatible"),
+            ).pack(side="left", padx=8, pady=10)
 
     def _toggle_other_providers(self) -> None:
         self._show_other_providers = not self._show_other_providers
@@ -469,7 +538,7 @@ class SetupWizard(ctk.CTkToplevel):
         pid = det[0] if det else self._selected_provider
         self._selected_provider = pid
         self.app.config.add_provider_api_key(pid, raw)
-        self.app.config.active_provider = pid
+        self.app.config.apply_provider_defaults(pid, force_models=False)
         self.app.save_and_apply_immediate()
         self._wiz_key_status.configure(
             text=f"✓ Clé {get_provider_label(pid, short=True)} validée et enregistrée !",

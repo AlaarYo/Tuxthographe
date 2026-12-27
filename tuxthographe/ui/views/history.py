@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tkinter as tk
 from tkinter import messagebox
-from typing import Any
+from typing import Any, Optional
 
 import customtkinter as ctk
 
@@ -20,6 +20,7 @@ class HistoryView(ctk.CTkFrame):
         self.app = app
         self._palette = palette
         self._filter_mode = "Tout"
+        self._clear_btn: Optional[ctk.CTkButton] = None
         self._build()
 
     def _build(self) -> None:
@@ -58,16 +59,19 @@ class HistoryView(ctk.CTkFrame):
         self._filter_seg.set("Tout")
         self._filter_seg.pack(side="left", padx=(10, 0))
 
-        ctk.CTkButton(
-            row,
-            text="Effacer",
-            width=82,
-            height=34,
-            fg_color=p.btn_secondary_bg,
-            hover_color=p.btn_secondary_hover,
-            text_color=p.btn_secondary_text,
-            command=self._clear_history,
-        ).pack(side="left", padx=(10, 0))
+        # Q5.6 : bouton Effacer rangé uniquement en Mode Avancé (évite un clic accidentel en Mode Simple)
+        if self.app.config.advanced_mode:
+            self._clear_btn = ctk.CTkButton(
+                row,
+                text="Effacer",
+                width=82,
+                height=34,
+                fg_color=p.btn_secondary_bg,
+                hover_color=p.btn_secondary_hover,
+                text_color=p.btn_secondary_text,
+                command=self._clear_history,
+            )
+            self._clear_btn.pack(side="left", padx=(10, 0))
 
         self._list_scroll = ctk.CTkScrollableFrame(self, fg_color="transparent")
         self._list_scroll.pack(fill="both", expand=True, padx=4)

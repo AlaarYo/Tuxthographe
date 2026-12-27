@@ -3396,6 +3396,9 @@ class TestPalier5UIAndWizard(unittest.TestCase):
                     for pid in app.get_visible_nav_ids():
                         app.show_page(pid)
                         app.root.update()
+                        if pid == "history":
+                            # Q5.6 : bouton Effacer masqué en Mode Simple
+                            self.assertIsNone(app._current_view._clear_btn)
 
                     # Bascule Mode Avancé : 7 vues visibles
                     app.set_advanced_mode(True)
@@ -3405,6 +3408,10 @@ class TestPalier5UIAndWizard(unittest.TestCase):
                         [pid for pid, _, _ in SIMPLE_NAV_ITEMS + ADVANCED_NAV_ITEMS],
                     )
                     self.assertEqual(len(app.get_visible_nav_ids()), 7)
+                    app.show_page("history")
+                    app.root.update()
+                    # Q5.6 : bouton Effacer visible en Mode Avancé
+                    self.assertIsNotNone(app._current_view._clear_btn)
                     for pid in ("modes", "context", "debug"):
                         app.show_page(pid)
                         app.root.update()
@@ -3414,7 +3421,7 @@ class TestPalier5UIAndWizard(unittest.TestCase):
                     app.root.update()
                     self.assertEqual(len(app.get_visible_nav_ids()), 4)
 
-                    # Tutoriel 4 étapes : En ligne + auto-détection + auto-save immédiat
+                    # Tutoriel 4 étapes : En ligne (Gemini & Claude côte à côte, Q5.3) + auto-détection + auto-save
                     app.open_wizard()
                     wiz = app._wizard
                     self.assertIsNotNone(wiz)
@@ -3423,10 +3430,18 @@ class TestPalier5UIAndWizard(unittest.TestCase):
                     wiz.update()
                     self.assertEqual(wiz.current_step, 1)
                     wiz.go_to_step(2)
+                    self.assertIsNotNone(wiz._gemini_card)
+                    self.assertIsNotNone(wiz._claude_card)
                     wiz._wiz_key_entry.insert(0, "AIzaSmokeTestKey1234567890")
                     wiz._save_and_test_wiz_key()
                     self.assertEqual(app.config.active_provider, "gemini")
                     self.assertTrue(app.config.get_stored_api_key("gemini").startswith("AIzaSmoke"))
+                    # Test aussi l'auto-détection d'une clé Claude
+                    wiz._wiz_key_entry.delete(0, "end")
+                    wiz._wiz_key_entry.insert(0, "sk-ant-SmokeTestClaude12345")
+                    wiz._save_and_test_wiz_key()
+                    self.assertEqual(app.config.active_provider, "claude")
+                    self.assertTrue(app.config.get_stored_api_key("claude").startswith("sk-ant-Smoke"))
                     # Test aussi le rendu de la branche Hors-ligne étape 2
                     wiz.chosen_branch = "offline"
                     wiz.go_to_step(2)

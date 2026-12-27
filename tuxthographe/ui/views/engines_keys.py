@@ -248,7 +248,7 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
             return
         pid = self._selected_provider_id()
         self.app.config.add_provider_api_key(pid, raw)
-        self.app.config.active_provider = pid
+        self.app.config.apply_provider_defaults(pid, force_models=False)
         self.app.save_and_apply_immediate()
         self._key_entry.delete(0, "end")
         self._detected_provider = ""
