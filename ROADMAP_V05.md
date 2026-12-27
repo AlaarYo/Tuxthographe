@@ -63,14 +63,14 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
    - *(Palier « mini LLM < 1,5B » volontairement supprimé car trop peu fiable en français.)*
 7. **Batterie simplifiée** : pas de bascule dynamique d'un gros LLM local vers un petit LLM local (cold start coûteux). Uniquement bascule optionnelle vers Cloud (si autorisé + avertissement) ou Grammalecte sous 20–25 % / mode économie OS — **jamais** si l'app est en liste noire Confidentialité.
 8. **Philosophie UX** : **Mode Simple par défaut** (utilisable par un proche non technique comme « ma mère ») + interrupteur **`Afficher les options avancées`** qui range tout le technique/bidouilleur (Ollama/LAN, prompts bruts, températures, Bulle/Menu sélection Android, Diagnostic).
-9. **Clavier Android** : le **deuxième clavier utilitaire (`TuxQuickImeService`)** est la méthode principale adorée par l'utilisatrice (2 gros boutons + `↩ Annuler` + `⌨ Clavier` + badge moteur dans un coin), mais Tuxthographe **ne doit JAMAIS être le clavier par défaut au démarrage**.
+9. **Clavier Android** : au premier lancement, proposer à l'utilisateur de choisir son mode d'intégration : **(a)** un clavier minimaliste qui ne peut pas écrire (le **deuxième clavier utilitaire `TuxQuickImeService`**, méthode principale actuelle : 2 gros boutons + `↩ Annuler` + `⌨ Clavier` + badge moteur dans un coin), **(b)** un **remplacement total du clavier de base** (clavier complet à développer plus tard sur la base d'un clavier open source existant), ou **(c)** une **version minimaliste** similaire aux autres plateformes (desktop). Par défaut, Tuxthographe **ne doit JAMAIS remplacer silencieusement** le clavier par défaut au démarrage sans choix explicite de l'utilisateur.
 10. **Stratégie Git v0.5** : travail sur une branche d'intégration **`v0.5`** (et sous-branches `v0.5/*`) jusqu'au Palier 9 ; `main` reste propre et stable sur `v0.4.0`. CI Python et Android actives sur `v0.5` et `v0.5/*`. Version en cours : **`0.5.0-dev`** (Desktop) et **`0.5.0-android-dev`** (Android).
 
 ### Ce qui est volontairement ÉCARTÉ pour la v0.5
 - ❌ **Pas de détecteur d'IA local PyTorch / Transformers** embarqué (trop lourd en RAM/disque sur Windows, NixOS et Android).
 - ❌ **Pas de double passe systématique** « réécrire puis ré-humaniser » (latence et coût API doublés).
 - ❌ **Pas d'injection de fautes artificielles ni de caractères invisibles / homoglyphes** (nuit à la crédibilité humaine et à la fiabilité grammaticale).
-- ❌ **Pas de fork d'un clavier AZERTY complet** (HeliBoard/FlorisBoard) : un `InputMethodService` utilitaire minimaliste est plus léger, plus stable et correspond exactement à l'usage voulu.
+- ⏳ **Clavier AZERTY complet basé sur un clavier open source existant** (ex. HeliBoard/FlorisBoard) : reporté à une étape ultérieure (voir Palier 6, point `6.6`), mais le **choix de mode au premier lancement** doit être prévu dès la v0.5 Android.
 - ❌ **Pas de gros modèles `.gguf` hébergés sur GitHub Releases** (limite stricte 2 GiB) → `models_manifest.json` sur GitHub + modèles sur Hugging Face Hub.
 - ❌ **Pas de compilation `llama-cpp-python` dans le venv** (fragile sous Python 3.14 / Windows) → sous-processus `llama-server` officiel isolé.
 - ❌ **Pas de SAF (`content://`) pour la carte SD Android** (empêche `mmap`) → `getExternalFilesDirs(null)` uniquement.
@@ -88,7 +88,7 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | **0** | Base propre, Logo Tux Professeur, Audit GitHub & CI Release | `[x] Validé & affiné` | ~10–30 Mo | Helium (High) / Orchestrator |
 | **1** | Cœur Réseau Ultra-Rapide, Multi-Clés, Routage & Correctifs Traces PC | `[x] Validé & affiné` | ~30–100 Mo | Orchestrator (Neon High) |
 | **2** | Style Humain Naturel & Anti-Détection IA (Socle + Tests + 2 Voies) | `[x] Validé & affiné` | ~15–40 Mo | Orchestrator (Neon High) |
-| **3** | Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (PC) | `[ ] À faire` | ~60–150 Mo *(+1,2–2,5 Go si test réel GGUF)* | Orchestrator (Neon High) |
+| **3** | Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (PC) | `[~] Codé — en attente de réponses` | ~60–150 Mo *(+1,2–2,5 Go si test réel GGUF)* | Orchestrator (Neon High) |
 | **4** | Auto-MAJ GitHub, Crash Guard, Worker Bug Report, QR Crypto & Aide IA (PC) | `[ ] À faire` | ~30–80 Mo | Orchestrator (Neon High) |
 | **5** | Refonte UI Desktop Modulaire, Mode Simple/Avancé & Tutoriel 4 Étapes | `[ ] À faire` | ~10–30 Mo | Orchestrator (Neon High) |
 | **6** | Refonte Android : Clavier Anti-Reboot, Multi-Clés, QR, MAJ, Bug Report & Tuto | `[ ] À faire` | ~50–250 Mo | Orchestrator (Neon High / Carbon) |
@@ -263,48 +263,57 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 ---
 
 ### PALIER 3 — Sonde Matériel/Réseau (4G/Payant), IA Locale 1-Clic & Grammalecte (Desktop)
-- **Statut :** `[ ] À faire`
+- **Statut :** `[~] Codé — en attente de réponses`
 - **Branche cible :** `v05/p3-local-ai-desktop`
 
 #### Ce qui est à faire
-- [ ] **3.1** **Sonde matériel (`hardware_probe.py`)** :
-  - Détection RAM totale **et libre**, cœurs CPU physiques, AVX2, GPU/VRAM (NVIDIA/AMD/Intel/Apple), état batterie (% + secteur + mode économie OS), espace disque libre.
-  - Recommandation automatique sur **3 paliers nets** + résumé lisible en français simple (*« PC détecté : 8 Go RAM… → IA locale équilibrée recommandée »*) + override manuel.
-- [ ] **3.2** **Sonde réseau (`network_probe.py`)** :
+- [x] **3.1** **Sonde matériel (`tuxthographe/core/hardware_probe.py`)** :
+  - Détection RAM totale **et libre**, cœurs CPU physiques, AVX2, GPU/VRAM (Windows DXGI `CreateDXGIFactory1` / repli `nvidia-smi`, Linux `sysfs`/`nvidia-smi`, macOS unified memory), état batterie (% + secteur + mode économie OS), espace disque libre.
+  - Recommandation automatique sur **3 paliers nets** + résumé lisible en français simple (*« PC détecté : 32 Go RAM (22 Go libre), 12 cœurs, GPU NVIDIA 7,8 Go → IA locale puissante recommandée. »*) + override manuel.
+- [x] **3.2** **Sonde réseau (`tuxthographe/core/network_probe.py`)** :
   - Détection hors-ligne + **connexions 4G / limitées / forfaits payants** :
-    - Windows 11 : WinRT/COM `NetworkInformation` / `ConnectionCost` (`Fixed`, `Variable`, `OverDataLimit`, `ApproachingDataLimit`, `Roaming`).
-    - Linux / NixOS : D-Bus `org.freedesktop.NetworkManager` (`Metered` `1` ou `4`, fallback `nmcli`).
-- [ ] **3.3** **Palier 0 hors-ligne sans IA — Grammalecte (`grammalecte_engine.py`)** :
-  - Intégration propre de **Grammalecte** (Algoo v2.3+ / `pygrammalecte` vérifié sous Python 3.14).
-  - Correction orthographe/grammaire/typographie instantanée (< 100 ms), 100 % hors-ligne.
+    - Windows 11 : COM `NetworkListManager` / `INetworkCostManager` (`FIXED`, `VARIABLE`, `OVERDATALIMIT`, `APPROACHINGDATALIMIT`, `ROAMING`) + repli `wininet`.
+    - Linux / NixOS : D-Bus `org.freedesktop.NetworkManager` (**enum officiel `NMMetered` : `1` = `YES` ou `3` = `GUESS_YES`** ; `4` = `GUESS_NO` non limité — coquille corrigée !), repli `nmcli` + `sysfs`.
+- [x] **3.3** **Palier 0 hors-ligne sans IA — Grammalecte (`tuxthographe/engines/grammalecte_engine.py`)** :
+  - Intégration **in-process sans `pip`** de **Grammalecte FR v2.3.0** (compatible Python 3.14 / PyInstaller / NixOS, zip vérifié SHA-256 `aaa42197…`, extraction anti Zip Slip, patch `echo.py`).
+  - Correction orthographe/grammaire/typographie instantanée (2–21 ms/phrase après chargement initial), 100 % hors-ligne, protection URLs/code/dictionnaire perso et abréviations courtes (`svp`, `stp`, `tkt`, etc.).
   - Marquage explicite `engine_kind="classic_no_ai"` pour afficher clairement à l'utilisateur que c'est une **correction classique sans IA (moins avancée, sans reformulation)**.
-- [ ] **3.4** **Gestionnaire IA locale 1-clic (`local_runtime.py`) & Manifeste (`models_manifest.json`)** :
-  - Manifeste versionné `models_manifest.json` (paliers `classique`, `equilibre`, `puissant`, URLs Hugging Face, tailles exactes, empreintes SHA-256, prérequis RAM/AVX2, licences).
-  - Téléchargeur résilient 100 % intégré : streaming HTTP, fichier `.part`, reprise sur coupure `Range`, vérification **SHA-256** obligatoire, Pause / Reprendre / Annuler, vitesse Mo/s & temps restant, vérification espace libre (`shutil.disk_usage`), **blocage avec avertissement explicite si connexion 4G/limitée/payante**.
-  - **Choix du dossier de stockage** (défaut `%LOCALAPPDATA%\Tuxthographe\models` / `~/.local/share/tuxthographe/models` ou dossier libre / autre disque / carte SD) + bouton **« Déplacer les modèles »** + **« Supprimer les modèles »**.
-  - Pilotage en sous-processus isolé du binaire officiel **`llama-server`** : écoute stricte `127.0.0.1:<port_aléatoire>`, token Bearer aléatoire par session, **`--spec-type ngram-mod`** (Prompt Lookup Decoding ×2–×5 gratuit), cache prompt système, `-c 2048`, threads = cœurs physiques, `no_think` en correction rapide, **déchargement auto après inactivité (*idle unload*)**, zéro processus zombie à la fermeture.
-  - Timeouts adaptatifs dans le client OpenAI-compat pour les démarrages à froid sur vieux CPU + toast *« Démarrage du moteur local… (3–5 s) »*.
-- [ ] **3.5** **Gestion batterie simplifiée** :
-  - Option désactivable : sous 20–25 % non branché (ou mode économie OS), bascule vers Cloud (avec avertissement, **interdite sur liste noire**) ou vers Grammalecte. Jamais de jonglage entre deux gros LLM locaux.
+- [x] **3.4** **Gestionnaire IA locale 1-clic (`tuxthographe/core/local_runtime.py`), Téléchargeur (`model_downloader.py`) & Manifeste (`models_manifest.json`)** :
+  - Manifeste versionné `models_manifest.json` (`manifest_version: 1`) copié aussi dans `flake.nix` : paliers `classique` (`grammalecte-fr-2.3`), `equilibre` (`qwen3-1.7b-q4km`, `smollm3-3b-q4km`, `ministral-3b-q4km`), `puissant` (`qwen3-4b-q4km`, `gemma3-4b-qat-q4km`, `qwen3-8b-q4km`), URLs Hugging Face / GitHub `ggml-org/llama.cpp` `b13725`, tailles exactes en octets, empreintes SHA-256 réelles, prérequis RAM/VRAM/AVX2, licences.
+  - Téléchargeur résilient 100 % intégré : streaming HTTP `httpx`, fichier `.part`, reprise sur coupure `Range` (`206`/`416`), vérification **SHA-256** obligatoire, Pause / Reprendre / Annuler, vitesse Mo/s & temps restant, vérification espace libre (`shutil.disk_usage`), **blocage avec avertissement explicite si connexion 4G/limitée/payante**.
+  - **Choix du dossier de stockage** (`local_models_dir` machine-spécifique, exclu de l'export/import portable ; défaut `%LOCALAPPDATA%\Tuxthographe\models` / `~/.local/share/tuxthographe/models`) + helpers **« Déplacer les modèles »** (`move_models_directory`) + **« Supprimer les modèles »** (`delete_local_models`).
+  - Pilotage en sous-processus isolé du binaire officiel **`llama-server`** : écoute stricte `127.0.0.1:<port_aléatoire>`, token Bearer aléatoire par session, **`--spec-type ngram-mod`** (avec repli auto si argument absent), `--cache-reuse 256`, `-c 2048`, `-t` = cœurs physiques, `-ngl 99` sur Vulkan/Metal, `no_think` (`enable_thinking: False`) en correction rapide, **déchargement auto après inactivité (*idle unload* 300 s par défaut)**, Job Object Win32 (`KILL_ON_JOB_CLOSE`) / groupe POSIX + `atexit` (zéro zombie).
+  - Timeouts adaptatifs dans `engines/openai_compat.py` (TTFT local ≥ 20 s, total ≥ 60 s, retrait `<think>…</think>` résiduel) + toast *« Démarrage du moteur local… (3–5 s) »*.
+- [x] **3.5** **Gestion batterie simplifiée (`routing.py`, `controller.py`, `config.py`)** :
+  - Option désactivable (`battery_saver_enabled = True`, seuil `battery_saver_threshold_pct = 20`, `battery_saver_fallback = "cloud"` ou `"grammalecte"`) : sous seuil débranché (ou mode économie OS), bascule vers Cloud (avec avertissement, **strictement interdite sur liste noire / `private_strict` / hors-ligne**) ou vers Grammalecte. Jamais de jonglage entre deux gros LLM locaux.
+  - Enrichissement `--diagnose` / `telemetry.py` avec les blocs sanitisés `hardware`, `network` et `local_ai`.
 
 #### Techniques sûres vs Pièges évités
 - **Piège évité #1 :** Compiler `llama-cpp-python` dans le venv (casse sous Python 3.14 / Windows sans Visual Studio). → **Meilleure technique :** Binaire précompilé officiel `llama-server` isolé en sous-processus.
 - **Piège évité #2 :** Héberger les `.gguf` sur GitHub Releases (plafond 2 GiB). → **Meilleure technique :** `models_manifest.json` sur GitHub + fichiers `.gguf` sur Hugging Face Hub.
-- **Piège évité #3 :** Ne pas tuer `llama-server` à la fermeture ou le laisser écouter sur `0.0.0.0`. → **Meilleure technique :** `127.0.0.1` + Bearer token éphémère + `atexit` + watchdog parent PID.
+- **Piège évité #3 :** Ne pas tuer `llama-server` à la fermeture ou le laisser écouter sur `0.0.0.0`. → **Meilleure technique :** `127.0.0.1` + Bearer token éphémère + Job Object Win32 / groupe POSIX + `atexit`.
+- **Piège évité #4 (enum `NMMetered` Linux) :** `4` = `NM_METERED_GUESS_NO` (NON limitée) alors que `3` = `NM_METERED_GUESS_YES` (limitée). → **Corrigé :** `1` et `3` marqués `metered=True`, `2` et `4` marqués `False`.
+- **Piège évité #5 (Grammalecte réel) :** `oSpellChecker.suggest('reunion')` renvoie des listes imbriquées avec `'Réunion'` avant `'réunion'`, et `'svp'` proposait `'sep'`. → **Corrigé :** aplatissement des suggestions + préférence minuscule + liste d'abréviations courtes protégées (`svp`, `stp`, `tkt`, `dsl`, tokens sans voyelle ≤ 4 car.).
+- **Piège évité #6 (Patch JSON vs Grammalecte) :** Un texte ≥ 200 car. en `private_strict` avec Grammalecte seul ne doit jamais déclencher de `SURGICAL_FALLBACK`. → **Corrigé :** bypass immédiat dans `HybridRouter` dès `engine_kind == "classic_no_ai"`.
 
 #### Tests autonomes à exécuter avant de rendre la main
-- [ ] Matrice de tests `hardware_probe` (PC 4 Go, PC 8 Go CPU, PC 16 Go GPU, batterie 15 % vs secteur).
-- [ ] Tests `network_probe` (mocks WinRT/COM + D-Bus Linux + test réel lecture état réseau sur le PC sans téléchargement).
-- [ ] Test **Grammalecte réel** sur 15 phrases françaises avec fautes d'orthographe/accords + vérification `engine_kind="classic_no_ai"`.
-- [ ] Tests téléchargeur sur serveur HTTP mock local : coupure à 50 % + reprise `Range`, rejet SHA-256 corrompu, refus espace disque insuffisant, alerte connexion limitée, déplacement de dossier.
-- [ ] Tests cycle de vie `local_runtime` (mock serveur OpenAI sur port libre + authentification Bearer + arrêt auto après timeout *idle* + zéro processus zombie).
+- [x] Matrice de tests `hardware_probe` (PC 4 Go, PC 8 Go CPU, PC 16 Go GPU, sans AVX2, macOS arm64, override, batterie) + sonde live sur le PC (`32 Go RAM`, `RTX 4060 7,8 Go` → `puissant` / `vulkan`).
+- [x] Tests `network_probe` (flags Windows `NLM_CONNECTION_COST` + enum officiel Linux `NMMetered` `0/1/2/3/4` + `nmcli` + cache TTL + test réel COM `win_com` sur le PC détectant `metered: true` sans téléchargement).
+- [x] Test **Grammalecte réel v2.3.0** sur **15 phrases françaises** + mock CI hors-ligne : **15/15 exacts** (dont `reunion` → `réunion`, accords, homophones, `svp` et `https://example.com` et `Tuxthographe` intacts) + vérification `engine_kind="classic_no_ai"`.
+- [x] Tests téléchargeur sur serveur HTTP mock local : coupure à 50 % + reprise `Range` (`206`), pause (garde `.part`) / annulation (supprime `.part`), rejet SHA-256 corrompu, refus espace disque insuffisant, alerte connexion limitée + `allow_metered=True`, déplacement de dossier & suppression.
+- [x] Tests cycle de vie `local_runtime` (faux `llama-server` réel sur port libre + auth Bearer 401 + `no_think` + `--spec-type ngram-mod` + fallback sans `ngram-mod` + arrêt auto après timeout *idle* + zéro processus zombie + `TUX-LOC-OOM`).
+- [x] Tests batterie + confidentialité + manifeste SHA-256 + config portable + `flake.nix` LF.
+- [x] Suite complète `unittest` (**121/121 OK** en **19,88 s**) + CLI `main.py --version` (`0.5.0-dev`) & `--diagnose` OK (`hardware`, `network`, `local_ai`, 0 secret).
 
 #### Questions rapides à poser (Prompt 1 → Prompt 2)
-- **Q3.1** — Délai d'inactivité avant de décharger automatiquement le modèle local de la RAM (*idle unload*) : `A: 3 minutes` / `B: 5 minutes (recommandé)` / `C: 10 minutes` ?
-- **Q3.2** — Seuil de batterie déclenchant le mode économie (bascule hors LLM local) : `A: 20 % (recommandé)` / `B: 25 %` / `C: Uniquement quand le mode économie de Windows/Linux est activé` ?
-- **Q3.3** — Pour le Palier 1 (*IA Locale Équilibrée*), veux-tu proposer **1 seul modèle recommandé par défaut** (plus simple pour les proches, ex. `Qwen3 1.7B` ~1,2 Go) avec les autres (`SmolLM3 3B`, `Ministral 3B`) en Mode Avancé ? (`A: Oui, 1 seul modèle simple par palier` / `B: Afficher 2–3 choix dès le Mode Simple`)
-- **Q3.4** — Veux-tu que le Palier 0 (*Grammalecte ~15 Mo*) puisse être pré-installé automatiquement ou toujours sur clic explicite de l'utilisateur ? (`A: Sur clic explicite dans le tuto/réglages` / `B: Coché par défaut dans le tuto`)
-- *(L'IA ajoutera ici d'autres questions rapides.)*
+- **Q3.1** — Délai d'inactivité avant de décharger automatiquement le modèle local de la RAM (*idle unload*) : `A: 3 minutes` / `B: 5 minutes (actuel, recommandé)` / `C: 10 minutes` ?
+- **Q3.2** — Seuil de batterie déclenchant le mode économie (bascule hors LLM local) : `A: 20 % (actuel, recommandé)` / `B: 25 %` / `C: Uniquement quand le mode économie de Windows/Linux est activé` ?
+- **Q3.3** — Pour le Palier 1 (*IA Locale Équilibrée*), veux-tu proposer **1 seul modèle recommandé par défaut** (plus simple pour les proches, `Qwen3 1.7B` ~1,1 Go) avec les autres (`SmolLM3 3B`, `Ministral 3B`) en Mode Avancé ? (`A: Oui, 1 seul modèle simple par palier (actuel)` / `B: Afficher 2–3 choix dès le Mode Simple`)
+- **Q3.4** — Veux-tu que le Palier 0 (*Grammalecte ~6,4 Mo à télécharger, ~15 Mo installé*) puisse être pré-installé automatiquement ou toujours sur clic explicite de l'utilisateur ? (`A: Sur clic explicite dans le tuto/réglages` / `B: Coché par défaut dans le tuto`)
+- **Q3.5** — En mode économie batterie (sous 20–25 % non branché) quand le mode `Local prioritaire` est actif et que l'app n'est PAS sur liste noire : quelle bascule préfères-tu par défaut ? (`A: Bascule Cloud avec avertissement (actuel)` / `B: Bascule Grammalecte hors-ligne sans IA`)
+- **Q3.6** — Sur les PC avec carte graphique dédiée (≥ 3 Go VRAM, ex. RTX 4060 / Radeon), activer automatiquement le moteur accéléré **Vulkan** par défaut (`-ngl 99`) avec repli CPU si problème ? (`A: Oui, Vulkan auto (actuel, recommandé)` / `B: CPU par défaut, Vulkan en Mode Avancé`)
+- **Q3.7** — Si l'utilisateur lance **Reformulation** alors que seul **Grammalecte (sans IA)** est installé : `A: Corriger les fautes + afficher clairement "sans IA, pas de reformulation" (actuel)` / `B: Refuser et proposer d'installer une IA locale` ?
+- **Q3.8** — Lorsqu'un utilisateur est en **4G / connexion limitée** et clique sur installer **Grammalecte (~6,4 Mo)** (très léger), on bloque aussi avec avertissement ou on autorise seulement les < 20 Mo ? (`A: Bloquer tout téléchargement avec confirmation (actuel, plus transparent)` / `B: Autoriser < 20 Mo sans blocage, bloquer les gros modèles`)
 
 #### Réponses & décisions d'affinage (Prompt 2 → Prompt 3)
 *(Vide — à remplir après les réponses de l'utilisatrice)*
@@ -443,6 +452,12 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
     3. Activer le Clavier Tuxthographe **sans le mettre par défaut** (schéma visuel + 1 seul bouton `Ouvrir les réglages claviers` + vérif auto `onResume`).
     4. Essai en vrai sur phrase pré-remplie avec détection en direct de la correction via la mini-barre clavier + lien *« Je ne trouve pas le bouton `⌨` → Aide (mon IA) »*.
   - Bouton **`Aide (mon IA)`**, support TalkBack complet, cibles tactiles ≥ 48 dp, et support `fontScale` 130–150 % sans texte tronqué.
+- [ ] **6.6** **Choix du mode de clavier / d'utilisation au premier lancement Android** :
+  - Demander explicitement à l'utilisateur dès le lancement de l'application ce qu'il préfère :
+    1. **Clavier minimaliste sans saisie** (barre d'actions utilitaire `TuxQuickImeService`, qui ne peut pas écrire).
+    2. **Remplacement total du clavier habituel** (option préparée pour un futur clavier complet basé sur un clavier open source existant, ex. HeliBoard/FlorisBoard — implémentation du clavier complet reportée à plus tard).
+    3. **Version minimaliste** (expérience proche des autres versions / desktop, sans imposer de clavier).
+  - Sauvegarder le choix pour ne pas le redemander à chaque ouverture (modifiable ensuite dans les réglages).
 
 #### Techniques sûres vs Pièges évités
 - **Piège évité #1 (`android:isAuxiliary="true"` seul) :** Exclut l'IME du bouton rapide 🌐/⌨️ sur plusieurs Android (Samsung/Xiaomi/AOSP) et casse le geste favori de l'utilisatrice ! → **Meilleure technique :** Architecture « Ceinture + Bretelles » (init `lazy` + garde Direct Boot + auto-retour + détecteur `DEFAULT_INPUT_METHOD`).
@@ -595,3 +610,5 @@ Chaque gros palier (Palier 0 à Palier 9) suit strictement ce rythme :
 | 2026-12-26 | Palier 2 — Prompt 1 (`go palier 2`, branche `v05/p2-natural-style-antislop`) | Création `tuxthographe/core/natural_style.py` & `tuxthographe/core/surgical_patch.py`, refonte `DEFAULT_REFORMULATE_PROMPT` + `CLASSIC_REFORMULATE_PROMPT` (migration douce `V05_P1_DEFAULT_REFORMULATE_PROMPT`), post-nettoyage typographique déterministe dans `llm_common.py`, support `natural_style_cleanup` dans les 3 moteurs (+ cache rapide Gemini), intégration Voie A Patch JSON + repli transparent dans `HybridRouter`, Voie B Empreinte Few-Shot (`global`/`per_profile`, max 5, sanitisation, télémétrie compteur seul), `STYLE_UI_COPY` zéro jargon, benchmark `tests/benchmark_natural_style.py` & 5 nouveaux tests dans `tests/test_v05.py` | Benchmark corpus français : clichés IA `28 → 0`, édition moyenne `44,2 % → 3,5 %`, *burstiness* `8/10 → 10/10`, score préservation `44,0 → 97,7/100`, Voie A **`100 %` succès / `100 %` sécurité repli / `0` corruption / `0` fuite JSON**, perf `1,163 ms/texte`. Suite complète **115/115 OK** + CLI `--version`/`--diagnose` OK. Questions `Q2.1` à `Q2.6` prêtes. |
 | 2026-12-26 | Palier 2 — Prompt 2 (réponses rapides enregistrées) | Consignation `Q2.1` à `Q2.6` dans `ROADMAP_V05.md` | Décisions clés : ton `Mail / Pro` naturel & pro, bouton « Appliquer le nouveau prompt naturel » si prompt perso v0.4, Empreinte *par profil* par défaut (`per_profile`), indicateur Zone d'essai en Mode Avancé seul, Voie A activée par défaut dès 200 car., **conservation des apostrophes typographiques `’`**. Prêt pour `go affinage`. |
 | 2026-12-26 | Palier 2 — Prompt 3 (`go` / affinage & clôture, intégré dans `v0.5`) | Conservation par défaut de `’` (`normalize_apostrophes=False`), `style_footprint_scope = "per_profile"` par défaut, `has_custom_reformulate_prompt()` / `apply_natural_reformulate_prompt()` + bouton « Appliquer le nouveau prompt naturel » dans `ui.py`, libellés `STYLE_UI_COPY` complétés (`Q2.2`, `Q2.4`), tests & benchmark mis à jour, fusion `--ff-only` dans `v0.5` | Palier 2 marqué `[x] Validé & affiné` après **115/115 tests Python OK** (19,3 s), benchmark **`97,3/100`** / clichés `28 → 0` / Voie A **`100 %`** (`0` corruption, `0` fuite JSON, `1,2 ms/texte`), et CLI `--version`/`--diagnose` OK (`style_footprint_scope: "per_profile"`, 0 secret). `main` reste intacte sur `v0.4.0`. Prêt pour `go palier 3`. |
+| 2026-12-27 | Ajout idée Android v0.5 (demande utilisatrice) | Ajout du point `6.6` dans le Palier 6 + mise à jour de la décision n°9 et de la ligne clavier open source | Proposer au premier lancement Android le choix entre : (1) un clavier minimaliste qui ne peut pas écrire, (2) le remplacement total du clavier habituel (prévu pour être basé plus tard sur un clavier open source existant), ou (3) une version minimaliste comme sur les autres plateformes. L'implémentation du clavier complet est reportée à plus tard. |
+| 2026-12-27 | Palier 3 — Prompt 1 (`go palier 3`, branche `v05/p3-local-ai-desktop`) | Création `hardware_probe.py`, `network_probe.py`, `model_downloader.py`, `local_runtime.py`, `grammalecte_engine.py`, `models_manifest.json` (hashes HF/Grammalecte/llama.cpp `b13725` réels), timeouts adaptatifs `openai_compat.py`, politique batterie & bypass `classic_no_ai` dans `routing.py`, câblage `LocalAIManager` dans `controller.py` + `telemetry.py`/`config.py`/`llm_common.py`/`flake.nix` + 6 nouveaux tests complets dans `tests/test_v05.py` | 3 bugs réels attrapés et corrigés par les tests live : enum Linux `NMMetered` (`1`/`3` = metered, `4` = `GUESS_NO`), suggestions imbriquées Grammalecte (`'Réunion'` avant `'réunion'`), et protection des abréviations courtes (`svp` → `sep`). Live probes OK sur le PC (`32 Go RAM`, `RTX 4060 7,8 Go` → `puissant`/`vulkan`, connexion limitée `win_com` détectée). **121/121 tests OK** (19,88 s) + Grammalecte réel **15/15** + `--version`/`--diagnose` OK. Questions `Q3.1` à `Q3.8` prêtes. |

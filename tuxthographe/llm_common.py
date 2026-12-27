@@ -98,6 +98,7 @@ class CorrectionResult:
     used_surgical_patch: bool = False
     surgical_patch_count: int = 0
     style_metrics: dict[str, object] = field(default_factory=dict)
+    engine_kind: str = "cloud_llm"  # "cloud_llm" | "local_llm" | "classic_no_ai"
 
 
 def normalize_provider_id(provider: str) -> str:

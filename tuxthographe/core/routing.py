@@ -248,6 +248,23 @@ def _is_model_switch_error(exc: Exception, status_code: int) -> bool:
     )
 
 
+def _is_engine_available(engine: Any) -> bool:
+    fn = getattr(engine, "is_available", None)
+    if callable(fn):
+        try:
+            return bool(fn())
+        except Exception:
+            return False
+    return True
+
+
+def _is_classic_no_ai_engine(name: str, engine: Any) -> bool:
+    return (
+        str(getattr(engine, "engine_kind", "") or "").strip().lower() == "classic_no_ai"
+        or name.strip().lower() == "grammalecte"
+    )
+
+
 def should_use_surgical_patch(
     text: str,
     mode_cfg,
@@ -304,8 +321,15 @@ class HybridRouter:
             enabled=bool(getattr(config, "privacy_blacklist_enabled", True)),
         )
 
+    def _available_local_engines(self) -> list[tuple[str, Any]]:
+        return [
+            (name, eng)
+            for name, eng in self.local_engines.items()
+            if _is_engine_available(eng)
+        ]
+
     def has_local_engine(self, config=None) -> bool:
-        if self.local_engines:
+        if self._available_local_engines():
             return True
         if config is not None and is_local_openai_url(getattr(config, "openai_base_url", "")):
             return True
@@ -319,7 +343,10 @@ class HybridRouter:
                 return True
         return True
 
-    def _is_battery_saving(self) -> bool:
+    def _is_battery_saving(self, config=None) -> bool:
+        if config is not None and not bool(getattr(config, "battery_saver_enabled", True)):
+            return False
+        threshold = int(getattr(config, "battery_saver_threshold_pct", 20) if config is not None else 20)
         if callable(self.battery_probe):
             try:
                 info = self.battery_probe() or {}
@@ -327,7 +354,7 @@ class HybridRouter:
                     return True
                 pct = info.get("percent")
                 plugged = info.get("plugged")
-                if pct is not None and plugged is False and int(pct) <= 20:
+                if pct is not None and plugged is False and int(pct) <= threshold:
                     return True
             except Exception:
                 return False
@@ -395,10 +422,34 @@ class HybridRouter:
         timeout_s: float,
         attempts: list[AttemptMetric],
         decision_prefix: str,
+        *,
+        classic_only: bool = False,
+        prefer_classic_first: bool = False,
+        fallback_note_prefix: str = "",
     ) -> Optional[CorrectionResult]:
-        for local_name, local_engine in self.local_engines.items():
+        available = self._available_local_engines()
+        if not available:
+            return None
+        classic = [(n, e) for n, e in available if _is_classic_no_ai_engine(n, e)]
+        heavy = [(n, e) for n, e in available if not _is_classic_no_ai_engine(n, e)]
+        if classic_only:
+            ordered = classic
+        elif prefer_classic_first:
+            ordered = classic + heavy
+        else:
+            ordered = heavy + classic
+
+        for local_name, local_engine in ordered:
             try:
                 res = local_engine.process_text(text, mode_cfg, system_prompt, timeout_s=timeout_s)
+                if not getattr(res, "engine_kind", ""):
+                    res.engine_kind = "classic_no_ai" if _is_classic_no_ai_engine(local_name, local_engine) else "local_llm"
+                if fallback_note_prefix:
+                    res.fallback_note = (
+                        f"{fallback_note_prefix} — {res.fallback_note}"
+                        if res.fallback_note
+                        else fallback_note_prefix
+                    )
                 metric = AttemptMetric(
                     provider=local_name,
                     model=res.model,
@@ -738,7 +789,7 @@ class HybridRouter:
         if attempts is None:
             attempts = []
 
-        # 1. Liste noire Confidentialité (priorité absolue)
+        # 1. Liste noire Confidentialité (priorité absolue : 0 requête réseau garantie même batterie faible)
         priv = self.check_privacy(
             config,
             exe_name=exe_name,
@@ -746,15 +797,24 @@ class HybridRouter:
             url=url,
             wm_class=wm_class,
         )
+        battery_saving = self._is_battery_saving(config)
         cloud_allowed = True
         decision = f"policy:{policy}"
+        battery_cloud_note = ""
 
         if priv.blocked:
             cloud_allowed = False
             decision = f"privacy_blacklist:{priv.matched_rule}"
-            if self.local_engines:
+            if self._available_local_engines():
                 local_res = self._try_local_engines(
-                    text, mode_cfg, system_prompt, eff_timeout, attempts, decision
+                    text,
+                    mode_cfg,
+                    system_prompt,
+                    eff_timeout,
+                    attempts,
+                    decision,
+                    prefer_classic_first=battery_saving,
+                    fallback_note_prefix=("Économie batterie" if battery_saving else ""),
                 )
                 if local_res is not None:
                     return local_res
@@ -774,9 +834,15 @@ class HybridRouter:
         if cloud_allowed and not self._is_network_online():
             cloud_allowed = False
             decision = "network:offline"
-            if self.local_engines:
+            if self._available_local_engines():
                 local_res = self._try_local_engines(
-                    text, mode_cfg, system_prompt, eff_timeout, attempts, decision
+                    text,
+                    mode_cfg,
+                    system_prompt,
+                    eff_timeout,
+                    attempts,
+                    decision,
+                    prefer_classic_first=battery_saving,
                 )
                 if local_res is not None:
                     return local_res
@@ -787,15 +853,40 @@ class HybridRouter:
                     attempts=[a.to_dict() for a in attempts],
                 )
 
-        # 4. État batterie (hook Palier 3 : éviter LLM local lourd si économie batterie et cloud autorisé)
-        battery_saving = self._is_battery_saving()
+        # 4. État batterie simplifié (jamais de jonglage LLM lourd → petit LLM)
+        bat_fallback = str(getattr(config, "battery_saver_fallback", "cloud") or "cloud").strip().lower()
+        avail_locals = self._available_local_engines()
+        if battery_saving and policy == "local_first" and cloud_allowed:
+            decision = "policy:local_first:battery_saver"
+            if bat_fallback == "grammalecte":
+                classic_res = self._try_local_engines(
+                    text,
+                    mode_cfg,
+                    system_prompt,
+                    eff_timeout,
+                    attempts,
+                    decision,
+                    classic_only=True,
+                    fallback_note_prefix="Mode économie batterie → correction classique (sans IA)",
+                )
+                if classic_res is not None:
+                    return classic_res
+            battery_cloud_note = "Mode économie batterie → bascule Cloud (IA locale mise en pause)"
+
         try_local_first = (
             (policy == "local_first" and not battery_saving)
-            or (not cloud_allowed and bool(self.local_engines))
+            or (not cloud_allowed and bool(avail_locals))
         )
-        if try_local_first and self.local_engines:
+        if try_local_first and avail_locals:
             local_res = self._try_local_engines(
-                text, mode_cfg, system_prompt, eff_timeout, attempts, decision
+                text,
+                mode_cfg,
+                system_prompt,
+                eff_timeout,
+                attempts,
+                decision,
+                prefer_classic_first=battery_saving,
+                fallback_note_prefix=("Économie batterie" if (battery_saving and not cloud_allowed) else ""),
             )
             if local_res is not None:
                 return local_res
@@ -837,6 +928,18 @@ class HybridRouter:
             if not cloud_allowed:
                 code = "TUX-PRIV-BLOCK" if priv.blocked else ("TUX-NET-OFF" if decision == "network:offline" else "TUX-LOC-UNAVAIL")
                 raise TuxCatalogError(code, attempts=[a.to_dict() for a in attempts])
+            if avail_locals:
+                local_res = self._try_local_engines(
+                    text,
+                    mode_cfg,
+                    system_prompt,
+                    eff_timeout,
+                    attempts,
+                    f"{decision}:no_cloud_keys",
+                    prefer_classic_first=battery_saving,
+                )
+                if local_res is not None:
+                    return local_res
             raise TuxCatalogError(
                 "TUX-API-KEY-MISSING",
                 f"Aucune clé API configurée pour {primary_provider}.",
@@ -881,9 +984,14 @@ class HybridRouter:
                 natural_style_cleanup=natural_style_cleanup,
             )
             if res is not None:
+                notes: list[str] = []
+                if battery_cloud_note:
+                    notes.append(battery_cloud_note)
                 if p_idx > 0:
-                    prefix = f"Bascule fournisseur {primary_provider} → {pid}"
-                    res.fallback_note = f"{prefix} — {res.fallback_note}" if res.fallback_note else prefix
+                    notes.append(f"Bascule fournisseur {primary_provider} → {pid}")
+                if res.fallback_note:
+                    notes.append(res.fallback_note)
+                res.fallback_note = " — ".join(notes)
                 res.attempts = [a.to_dict() for a in attempts]
                 res.routing_decision = f"{decision} -> {pid}"
                 return res
@@ -895,9 +1003,15 @@ class HybridRouter:
                     break
 
         # Ultime repli local si cloud a échoué (mode auto / local_first)
-        if self.local_engines and not try_local_first and policy in ("auto", "local_first"):
+        if self._available_local_engines() and not try_local_first and policy in ("auto", "local_first"):
             local_res = self._try_local_engines(
-                text, mode_cfg, system_prompt, eff_timeout, attempts, f"{decision}:cloud_failed"
+                text,
+                mode_cfg,
+                system_prompt,
+                eff_timeout,
+                attempts,
+                f"{decision}:cloud_failed",
+                prefer_classic_first=battery_saving,
             )
             if local_res is not None:
                 return local_res
@@ -961,6 +1075,9 @@ class HybridRouter:
                 attempts=attempts,
                 **common_kwargs,
             )
+            if getattr(patch_res, "engine_kind", "") == "classic_no_ai":
+                patch_res.attempts = [a.to_dict() for a in attempts]
+                return patch_res
             raw_candidate = patch_res.raw_output or patch_res.text
             patches, parse_err = parse_surgical_patches(raw_candidate)
             if patches is not None:

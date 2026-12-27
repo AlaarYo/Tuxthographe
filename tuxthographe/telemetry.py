@@ -190,6 +190,7 @@ class OperationTrace:
     key_index: int = -1
     routing_decision: str = ""
     attempts: list[dict[str, Any]] = field(default_factory=list)
+    engine_kind: str = ""
 
     def __post_init__(self) -> None:
         if not self.timestamp_iso or not self.local_time:
@@ -575,6 +576,14 @@ class TelemetryManager:
                 len(getattr(config, "style_footprint_examples", ()))
                 + sum(len(v) for v in (getattr(config, "style_footprint_by_profile", {}) or {}).values())
             ),
+            "local_tier_override": str(getattr(config, "local_tier_override", "auto")),
+            "local_selected_model_id": str(getattr(config, "local_selected_model_id", "")),
+            "local_idle_unload_s": int(getattr(config, "local_idle_unload_s", 300)),
+            "local_grammalecte_enabled": bool(getattr(config, "local_grammalecte_enabled", True)),
+            "battery_saver_enabled": bool(getattr(config, "battery_saver_enabled", True)),
+            "battery_saver_threshold_pct": int(getattr(config, "battery_saver_threshold_pct", 20)),
+            "battery_saver_fallback": str(getattr(config, "battery_saver_fallback", "cloud")),
+            "allow_metered_downloads": bool(getattr(config, "allow_metered_downloads", False)),
             "stored_api_keys_present": stored_keys,
             "stored_key_counts": stored_key_counts,
             "env_api_keys_present": env_keys,
@@ -585,12 +594,44 @@ class TelemetryManager:
             "personal_dictionary_count": len(config.personal_dictionary),
         }
 
+        hw_info: dict[str, Any] = {}
+        try:
+            from tuxthographe.core.hardware_probe import probe_hardware
+
+            models_dir = config.get_models_dir() if hasattr(config, "get_models_dir") else None
+            hw_info = probe_hardware(
+                models_dir=models_dir,
+                tier_override=str(getattr(config, "local_tier_override", "auto")),
+            ).to_dict()
+        except Exception as exc:
+            hw_info = {"error": str(exc)[:160]}
+
+        net_info: dict[str, Any] = {}
+        try:
+            from tuxthographe.core.network_probe import probe_network
+
+            net_info = probe_network().to_dict()
+        except Exception as exc:
+            net_info = {"error": str(exc)[:160]}
+
+        local_ai_info: dict[str, Any] = {}
+        try:
+            from tuxthographe.core.local_runtime import LocalAIManager
+
+            mgr = LocalAIManager(config=config)
+            local_ai_info = mgr.get_status_snapshot()
+        except Exception as exc:
+            local_ai_info = {"error": str(exc)[:160]}
+
         return sanitize_secrets(
             {
                 "app_version": __version__,
                 "generated_at": _now_iso_and_local()[1],
                 "python_version": sys.version.split()[0],
                 "platform": plat_info,
+                "hardware": hw_info,
+                "network": net_info,
+                "local_ai": local_ai_info,
                 "config": cfg_summary,
                 "hotkey_errors": list(hotkey_errors or []),
             },

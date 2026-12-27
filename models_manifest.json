@@ -1,0 +1,195 @@
+{
+  "manifest_version": 1,
+  "updated_at": "2026-12-27",
+  "description": "Catalogue officiel des moteurs hors-ligne Tuxthographe v0.5 (téléchargement à la demande uniquement, aucun modèle inclus dans l'installeur).",
+  "tiers": {
+    "classique": {
+      "label": "Correction classique (sans IA)",
+      "description": "Orthographe, grammaire et typographie françaises instantanées (~15 Mo). Sans IA : moins avancé et ne reformule pas les phrases.",
+      "engine_kind": "classic_no_ai"
+    },
+    "equilibre": {
+      "label": "IA locale équilibrée",
+      "description": "Petit modèle IA rapide pour la correction et la reformulation locale sur la plupart des PC (8 Go RAM ou plus).",
+      "engine_kind": "local_llm"
+    },
+    "puissant": {
+      "label": "IA locale puissante",
+      "description": "Modèle IA plus grand pour une excellente qualité française sur les PC récents (16 Go RAM ou carte graphique dédiée).",
+      "engine_kind": "local_llm"
+    }
+  },
+  "models": [
+    {
+      "id": "grammalecte-fr-2.3",
+      "tier": "classique",
+      "name": "Grammalecte FR 2.3 (sans IA)",
+      "description": "Correcteur orthographique et grammatical français classique, 100 % hors-ligne et très léger. Sans IA : ne reformule pas.",
+      "engine_kind": "classic_no_ai",
+      "url": "https://grammalecte.net/zip/Grammalecte-fr-v2.3.0.zip",
+      "filename": "Grammalecte-fr-v2.3.0.zip",
+      "size_bytes": 6389026,
+      "sha256": "aaa4219704857778038ecc1db18f6a907994c0125b8e762dcecc69130280684f",
+      "min_ram_mb": 512,
+      "min_vram_mb": 0,
+      "requires_avx2": false,
+      "supports_no_think": false,
+      "license": "GPL-3.0",
+      "recommended": true,
+      "advanced_only": false
+    },
+    {
+      "id": "qwen3-1.7b-q4km",
+      "tier": "equilibre",
+      "name": "Qwen3 1.7B (Équilibré)",
+      "description": "Modèle IA léger, rapide et très fiable en français (~1,1 Go). Idéal pour démarrer en local.",
+      "engine_kind": "local_llm",
+      "url": "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/main/Qwen3-1.7B-Q4_K_M.gguf",
+      "filename": "Qwen3-1.7B-Q4_K_M.gguf",
+      "size_bytes": 1107409472,
+      "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+      "min_ram_mb": 6500,
+      "min_vram_mb": 0,
+      "requires_avx2": true,
+      "supports_no_think": true,
+      "license": "Apache-2.0",
+      "recommended": true,
+      "advanced_only": false
+    },
+    {
+      "id": "smollm3-3b-q4km",
+      "tier": "equilibre",
+      "name": "SmolLM3 3B",
+      "description": "Modèle multilingue équilibré (Apache 2.0, ~1,9 Go). Option avancée.",
+      "engine_kind": "local_llm",
+      "url": "https://huggingface.co/ggml-org/SmolLM3-3B-GGUF/resolve/main/SmolLM3-Q4_K_M.gguf",
+      "filename": "SmolLM3-Q4_K_M.gguf",
+      "size_bytes": 1915305312,
+      "sha256": "8334b850b7bd46238c16b0c550df2138f0889bf433809008cc17a8b05761863e",
+      "min_ram_mb": 8000,
+      "min_vram_mb": 0,
+      "requires_avx2": true,
+      "supports_no_think": true,
+      "license": "Apache-2.0",
+      "recommended": false,
+      "advanced_only": true
+    },
+    {
+      "id": "ministral-3b-q4km",
+      "tier": "equilibre",
+      "name": "Ministral 3 3B",
+      "description": "Modèle français Mistral AI compact (~2,1 Go). Option avancée.",
+      "engine_kind": "local_llm",
+      "url": "https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512-GGUF/resolve/main/Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+      "filename": "Ministral-3-3B-Instruct-2512-Q4_K_M.gguf",
+      "size_bytes": 2147023008,
+      "sha256": "9ed150d4367e68df0ac8e1540f6ddc65b42d0ee26378329d1ecbca60f93fc5f8",
+      "min_ram_mb": 8000,
+      "min_vram_mb": 0,
+      "requires_avx2": true,
+      "supports_no_think": false,
+      "license": "Apache-2.0",
+      "recommended": false,
+      "advanced_only": true
+    },
+    {
+      "id": "qwen3-4b-q4km",
+      "tier": "puissant",
+      "name": "Qwen3 4B (Puissant)",
+      "description": "Très bonne qualité de correction et reformulation naturelle en français (~2,5 Go).",
+      "engine_kind": "local_llm",
+      "url": "https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/main/Qwen3-4B-Q4_K_M.gguf",
+      "filename": "Qwen3-4B-Q4_K_M.gguf",
+      "size_bytes": 2497280256,
+      "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+      "min_ram_mb": 12000,
+      "min_vram_mb": 0,
+      "requires_avx2": true,
+      "supports_no_think": true,
+      "license": "Apache-2.0",
+      "recommended": true,
+      "advanced_only": false
+    },
+    {
+      "id": "gemma3-4b-qat-q4km",
+      "tier": "puissant",
+      "name": "Gemma 3 4B QAT",
+      "description": "Modèle Google optimisé pour la quantification 4 bits (~2,5 Go). Option avancée.",
+      "engine_kind": "local_llm",
+      "url": "https://huggingface.co/unsloth/gemma-3-4b-it-qat-GGUF/resolve/main/gemma-3-4b-it-qat-Q4_K_M.gguf",
+      "filename": "gemma-3-4b-it-qat-Q4_K_M.gguf",
+      "size_bytes": 2489894016,
+      "sha256": "8b6cc3dc9e426d760a05aa0d53ebb66229ed8885fcc79f929837b520d2effcd9",
+      "min_ram_mb": 12000,
+      "min_vram_mb": 0,
+      "requires_avx2": true,
+      "supports_no_think": false,
+      "license": "Gemma Terms",
+      "recommended": false,
+      "advanced_only": true
+    },
+    {
+      "id": "qwen3-8b-q4km",
+      "tier": "puissant",
+      "name": "Qwen3 8B (GPU dédié)",
+      "description": "Excellente finesse stylistique pour les PC avec carte graphique dédiée >= 6 Go VRAM (~5,0 Go). Option avancée.",
+      "engine_kind": "local_llm",
+      "url": "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf",
+      "filename": "Qwen3-8B-Q4_K_M.gguf",
+      "size_bytes": 5027783488,
+      "sha256": "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785",
+      "min_ram_mb": 16000,
+      "min_vram_mb": 6000,
+      "requires_avx2": true,
+      "supports_no_think": true,
+      "license": "Apache-2.0",
+      "recommended": false,
+      "advanced_only": true
+    }
+  ],
+  "runtimes": {
+    "llama_cpp_version": "b13725",
+    "assets": {
+      "windows-x64-cpu": {
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-win-cpu-x64.zip",
+        "filename": "llama-b13725-bin-win-cpu-x64.zip",
+        "size_bytes": 27792245,
+        "sha256": "a7a18f8c795bfb5f80893c278eef71556d50c1b29a63efbdbcc8f43a2d9b5088",
+        "binary_name": "llama-server.exe",
+        "archive_type": "zip"
+      },
+      "windows-x64-vulkan": {
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-win-vulkan-x64.zip",
+        "filename": "llama-b13725-bin-win-vulkan-x64.zip",
+        "size_bytes": 31192002,
+        "sha256": "93cf3156dadbaaed7759e25ef47632929f73ae99acf8f5161c4c88f4c5c1c531",
+        "binary_name": "llama-server.exe",
+        "archive_type": "zip"
+      },
+      "linux-x64-cpu": {
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-ubuntu-x64.tar.gz",
+        "filename": "llama-b13725-bin-ubuntu-x64.tar.gz",
+        "size_bytes": 24832087,
+        "sha256": "951bc946345dbd7a290e7eef5ef73bb9179bc305dbcb82f520fadd76ded4915d",
+        "binary_name": "llama-server",
+        "archive_type": "tar.gz"
+      },
+      "linux-x64-vulkan": {
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-ubuntu-vulkan-x64.tar.gz",
+        "filename": "llama-b13725-bin-ubuntu-vulkan-x64.tar.gz",
+        "size_bytes": 29526805,
+        "sha256": "2722c8ec7f67fa5a30e8998f6a4b72b776246450e646026fee78f7d8f194a86c",
+        "binary_name": "llama-server",
+        "archive_type": "tar.gz"
+      },
+      "macos-arm64-metal": {
+        "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13725/llama-b13725-bin-macos-arm64.tar.gz",
+        "filename": "llama-b13725-bin-macos-arm64.tar.gz",
+        "size_bytes": 17924296,
+        "sha256": "eab1f1f48b82703186b7923bdcb185963711d57b358d46d7e3459476492e5fff",
+        "binary_name": "llama-server",
+        "archive_type": "tar.gz"
+      }
+    }
+  }
+}

@@ -1462,5 +1462,763 @@ class TestPalier2NaturalStyleAndTwoWays(unittest.TestCase):
         self.assertLess(report["perf"]["avg_ms_per_item"], 5.0)
 
 
+class TestPalier3LocalAIAndProbes(unittest.TestCase):
+    """Tests autonomes Palier 3 : sondes matériel/réseau, Grammalecte, téléchargeur, llama-server & batterie."""
+
+    def test_p3_hardware_probe_matrix_and_live(self) -> None:
+        from tuxthographe.core.hardware_probe import (
+            BatteryInfo,
+            GpuInfo,
+            HardwareProfile,
+            build_hardware_summary_fr,
+            probe_battery,
+            probe_hardware,
+            recommend_local_tier,
+        )
+
+        # PC 4 Go RAM -> classique
+        tier, backend, warnings = recommend_local_tier(
+            ram_total_mb=4096, ram_available_mb=1800, cpu_physical_cores=2, has_avx2=True, arch="x64"
+        )
+        self.assertEqual(tier, "classique")
+        self.assertEqual(backend, "cpu")
+        self.assertTrue(warnings)
+
+        # PC 8 Go RAM CPU AVX2 -> equilibre
+        tier, backend, _ = recommend_local_tier(
+            ram_total_mb=8192, ram_available_mb=4500, cpu_physical_cores=4, has_avx2=True, arch="x64"
+        )
+        self.assertEqual(tier, "equilibre")
+        self.assertEqual(backend, "cpu")
+
+        # PC 16 Go RAM + GPU 8 Go -> puissant + vulkan
+        tier, backend, _ = recommend_local_tier(
+            ram_total_mb=16384, ram_available_mb=10000, cpu_physical_cores=6, has_avx2=True, arch="x64", gpu_vram_mb=8192
+        )
+        self.assertEqual(tier, "puissant")
+        self.assertEqual(backend, "vulkan")
+
+        # PC sans AVX2 -> classique même avec 16 Go RAM
+        tier, backend, warnings = recommend_local_tier(
+            ram_total_mb=16384, ram_available_mb=12000, cpu_physical_cores=8, has_avx2=False, arch="x64"
+        )
+        self.assertEqual(tier, "classique")
+        self.assertEqual(backend, "cpu")
+        self.assertTrue(any("AVX2" in w for w in warnings))
+
+        # macOS Apple Silicon 16 Go -> puissant + metal
+        tier, backend, _ = recommend_local_tier(
+            ram_total_mb=16384, ram_available_mb=9000, cpu_physical_cores=8, has_avx2=False, arch="arm64", os_name="darwin"
+        )
+        self.assertEqual(tier, "puissant")
+        self.assertEqual(backend, "metal")
+
+        # Résumé français lisible
+        sample = HardwareProfile(
+            ram_total_mb=8192,
+            ram_available_mb=5120,
+            cpu_physical_cores=4,
+            primary_gpu=GpuInfo(name="RTX 4060", vendor="nvidia", vram_mb=8192, backend="vulkan"),
+            battery=BatteryInfo(present=True, percent=15, plugged=False, power_saver=False),
+            recommended_tier="equilibre",
+        )
+        summary = build_hardware_summary_fr(sample)
+        self.assertIn("PC détecté", summary)
+        self.assertIn("8,0 Go RAM", summary)
+        self.assertIn("IA locale équilibrée", summary)
+
+        # Test réel de la sonde matériel sur la machine courante (override manuel respecté)
+        live = probe_hardware(tier_override="equilibre")
+        self.assertGreater(live.ram_total_mb, 0)
+        self.assertGreaterEqual(live.cpu_physical_cores, 1)
+        self.assertIn(live.recommended_tier, ("classique", "equilibre", "puissant"))
+        self.assertEqual(live.effective_tier, "equilibre")
+        self.assertTrue(live.summary_fr.startswith("PC détecté :"))
+        bat = probe_battery()
+        self.assertIn("present", bat)
+        self.assertIn("power_saver", bat)
+
+    def test_p3_network_probe_windows_linux_and_live(self) -> None:
+        from tuxthographe.core.network_probe import (
+            NLM_CONNECTION_COST_APPROACHINGDATALIMIT,
+            NLM_CONNECTION_COST_FIXED,
+            NLM_CONNECTION_COST_OVERDATALIMIT,
+            NLM_CONNECTION_COST_ROAMING,
+            NLM_CONNECTION_COST_UNRESTRICTED,
+            NLM_CONNECTION_COST_VARIABLE,
+            NM_METERED_GUESS_NO,
+            NM_METERED_GUESS_YES,
+            NM_METERED_NO,
+            NM_METERED_UNKNOWN,
+            NM_METERED_YES,
+            NetworkProbe,
+            parse_nm_metered,
+            parse_nmcli_output,
+            parse_windows_connection_cost,
+            probe_network,
+        )
+
+        # Windows NLM_CONNECTION_COST
+        st_off = parse_windows_connection_cost(NLM_CONNECTION_COST_UNRESTRICTED, False)
+        self.assertFalse(st_off.online)
+        self.assertFalse(st_off.metered)
+
+        st_wifi = parse_windows_connection_cost(NLM_CONNECTION_COST_UNRESTRICTED, True)
+        self.assertTrue(st_wifi.online)
+        self.assertFalse(st_wifi.metered)
+        self.assertEqual(st_wifi.cost_type, "unrestricted")
+
+        st_fixed = parse_windows_connection_cost(NLM_CONNECTION_COST_FIXED, True)
+        self.assertTrue(st_fixed.metered)
+        self.assertEqual(st_fixed.cost_type, "fixed")
+
+        st_var = parse_windows_connection_cost(NLM_CONNECTION_COST_VARIABLE, True)
+        self.assertTrue(st_var.metered)
+        self.assertEqual(st_var.cost_type, "variable")
+
+        st_over = parse_windows_connection_cost(NLM_CONNECTION_COST_FIXED | NLM_CONNECTION_COST_OVERDATALIMIT, True)
+        self.assertTrue(st_over.metered)
+        self.assertTrue(st_over.over_data_limit)
+
+        st_app = parse_windows_connection_cost(NLM_CONNECTION_COST_FIXED | NLM_CONNECTION_COST_APPROACHINGDATALIMIT, True)
+        self.assertTrue(st_app.metered)
+        self.assertTrue(st_app.approaching_data_limit)
+
+        st_roam = parse_windows_connection_cost(NLM_CONNECTION_COST_VARIABLE | NLM_CONNECTION_COST_ROAMING, True)
+        self.assertTrue(st_roam.metered)
+        self.assertTrue(st_roam.roaming)
+
+        # Linux NetworkManager NMMetered (enum officiel : 1 & 3 = metered, 2 & 4 = NON metered !)
+        self.assertTrue(parse_nm_metered(NM_METERED_YES, 70).metered)
+        self.assertFalse(parse_nm_metered(NM_METERED_NO, 70).metered)
+        self.assertTrue(parse_nm_metered(NM_METERED_GUESS_YES, 70).metered)
+        self.assertFalse(parse_nm_metered(NM_METERED_GUESS_NO, 70).metered)
+        self.assertFalse(parse_nm_metered(NM_METERED_UNKNOWN, 70).metered)
+        self.assertFalse(parse_nm_metered(NM_METERED_YES, 20).online)
+
+        # Fallback nmcli
+        nmcli_met = parse_nmcli_output(
+            "GENERAL.METERED:yes (guessed)\nGENERAL.STATE:100 (connected)\n",
+            "full",
+        )
+        self.assertTrue(nmcli_met.online)
+        self.assertTrue(nmcli_met.metered)
+        nmcli_un = parse_nmcli_output(
+            "GENERAL.METERED:no (guessed)\nGENERAL.STATE:100 (connected)\n",
+            "full",
+        )
+        self.assertTrue(nmcli_un.online)
+        self.assertFalse(nmcli_un.metered)
+        nmcli_off = parse_nmcli_output("", "none")
+        self.assertFalse(nmcli_off.online)
+
+        # Cache TTL
+        calls = 0
+
+        def _fake_probe():
+            nonlocal calls
+            calls += 1
+            return st_wifi
+
+        np = NetworkProbe(cache_ttl_s=60.0, probe_fn=_fake_probe)
+        self.assertTrue(np.is_online())
+        self.assertFalse(np.is_metered())
+        self.assertEqual(calls, 1)
+        np.get_status(force_refresh=True)
+        self.assertEqual(calls, 2)
+
+        # Test réel de lecture réseau sur la machine (zéro téléchargement)
+        live_net = probe_network()
+        self.assertIn(live_net.connection_kind, ("unrestricted", "metered", "offline", "unknown"))
+        self.assertTrue(bool(live_net.summary_fr))
+
+    def test_p3_grammalecte_mock_and_real_15_sentences(self) -> None:
+        import os
+        import tempfile
+        from pathlib import Path
+
+        from tuxthographe.config import ModeConfig
+        from tuxthographe.engines.grammalecte_engine import (
+            GrammalecteEngine,
+            _safe_extract_grammalecte_zip,
+            install_grammalecte,
+        )
+
+        # 1. Test unitaire déterministe sur mock (fonctionne 100 % hors-ligne en CI)
+        class _FakeChecker:
+            class _Spell:
+                def suggest(self, word: str):
+                    if word == "reunion":
+                        return [["Réunion", "réunion"]]
+                    if word == "Tuxthographe":
+                        return [["télégraphe"]]
+                    return []
+
+            oSpellChecker = _Spell()
+
+            def getParagraphErrors(self, s: str, bSpellSugg: bool = True):
+                gram = []
+                spell = []
+                idx = s.find("enfant joue")
+                if idx >= 0:
+                    gram.append({"nStart": idx, "nEnd": idx + len("enfant joue"), "aSuggestions": ["enfants jouent"]})
+                idx_r = s.find("reunion")
+                if idx_r >= 0:
+                    spell.append({"nStart": idx_r, "nEnd": idx_r + len("reunion"), "sValue": "reunion", "aSuggestions": []})
+                idx_t = s.find("Tuxthographe")
+                if idx_t >= 0:
+                    spell.append({"nStart": idx_t, "nEnd": idx_t + len("Tuxthographe"), "sValue": "Tuxthographe"})
+                return (gram, spell)
+
+        mock_eng = GrammalecteEngine(checker=_FakeChecker())
+        self.assertTrue(mock_eng.is_available())
+        res_fast = mock_eng.process_text(
+            "  Les enfant joue avant la reunion avec Tuxthographe et `bonjur` https://example.com  ",
+            ModeConfig(name="fast", label="Rapide", hotkey="Ctrl+Shift+Space", model=""),
+            system_prompt="Mots à ne jamais modifier : Tuxthographe.",
+        )
+        self.assertEqual(res_fast.engine_kind, "classic_no_ai")
+        self.assertIn("sans ia", res_fast.fallback_note.lower())
+        self.assertIn("Les enfants jouent", res_fast.text)
+        self.assertIn("réunion", res_fast.text)
+        self.assertIn("Tuxthographe", res_fast.text)
+        self.assertIn("`bonjur`", res_fast.text)
+        self.assertIn("https://example.com", res_fast.text)
+        self.assertTrue(res_fast.text.startswith("  "))
+        self.assertTrue(res_fast.text.endswith("  "))
+
+        res_ref = mock_eng.process_text(
+            "Les enfant joue.",
+            ModeConfig(name="reformulate", label="Reformulation", hotkey="Ctrl+Alt+Space", model=""),
+        )
+        self.assertIn("pas de reformulation", res_ref.fallback_note.lower())
+
+        # 2. Test réel Grammalecte FR v2.3.0 sur 15 phrases françaises si archive présente ou téléchargement autorisé
+        candidates = [
+            Path(os.environ.get("TUXTHOGRAPHE_GRAMMALECTE_ZIP", "")) if os.environ.get("TUXTHOGRAPHE_GRAMMALECTE_ZIP") else None,
+            Path.home() / ".gemini/antigravity/brain/e5a308e3-b25a-4a14-97cf-aaa194d000cf/scratch/Grammalecte-fr-v2.3.0.zip",
+        ]
+        local_zip = next((p for p in candidates if p is not None and p.exists()), None)
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            if local_zip is not None:
+                _safe_extract_grammalecte_zip(local_zip, td_path)
+            else:
+                try:
+                    install_grammalecte(td_path, allow_metered=True)
+                except Exception as exc:
+                    self.skipTest(f"Archive Grammalecte inaccessible en CI/hors-ligne : {exc}")
+
+            real_eng = GrammalecteEngine(models_dir=td_path)
+            self.assertTrue(real_eng.is_available())
+            test_cases = [
+                ("Les enfant joue dans le jardin.", "Les enfants jouent dans le jardin."),
+                ("Elle est parti hier matin.", "Elle est partie hier matin."),
+                ("Je vais a Paris demain matin.", "Je vais à Paris demain matin."),
+                ("Ce livre et vraiment interessant.", "Ce livre est vraiment intéressant."),
+                ("Mes amis sont venu nous voir.", "Mes amis sont venus nous voir."),
+                ("Nous avons finis nos devoir.", "Nous avons fini nos devoirs."),
+                ("Il faut qu il vienne tout de suite.", "Il faut qu’il vienne tout de suite."),
+                ("Ils son arrivés en retard a la reunion.", "Ils sont arrivés en retard a la réunion."),
+                ("Une grande maison blanc avec un jardin.", "Une grande maison blanche avec un jardin."),
+                ("Bonjour Tuxthographe, voir https://example.com svp.", "Bonjour Tuxthographe, voir https://example.com svp."),
+                ("Je suis arriver tôt ce matin.", "Je suis arrivé tôt ce matin."),
+                ("Les fleurs sont trés belle au printemps.", "Les fleurs sont très belles au printemps."),
+                ("La réunion est prévu pour demain.", "La réunion est prévue pour demain."),
+                ("Le chat dort sur la chaisse.", "Le chat dort sur la chaise."),
+                ("Il a beaucup de courage.", "Il a beaucoup de courage."),
+            ]
+            self.assertEqual(len(test_cases), 15)
+            fixed_count = 0
+            for src, expected in test_cases:
+                out = real_eng.process_text(src, personal_dictionary=["Tuxthographe"])
+                self.assertEqual(out.engine_kind, "classic_no_ai")
+                self.assertIn("sans ia", out.fallback_note.lower())
+                self.assertEqual(out.text, expected, f"Écart Grammalecte sur {src!r}")
+                if out.text != src:
+                    fixed_count += 1
+            self.assertGreaterEqual(fixed_count, 13)
+
+    def test_p3_model_downloader_range_sha256_metered_disk_storage(self) -> None:
+        import hashlib
+        import http.server
+        import tempfile
+        import threading
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        from tuxthographe.core.model_downloader import (
+            ChecksumMismatchError,
+            DownloadCancelledError,
+            DownloadHandle,
+            DownloadPausedError,
+            InsufficientDiskSpaceError,
+            MeteredConnectionBlockedError,
+            ModelDownloader,
+            delete_local_models,
+            get_storage_usage,
+            move_models_directory,
+        )
+        from tuxthographe.core.network_probe import NetworkProbe, NetworkStatus
+
+        payload = (b"TuxthographeLocalModelChunk0123456789ABCDEF" * 4000)  # ~172 Ko
+        good_sha = hashlib.sha256(payload).hexdigest()
+        drop_first = {"enabled": True}
+
+        class _RangeHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                rng = self.headers.get("Range", "")
+                if rng.startswith("bytes="):
+                    start_s = rng.replace("bytes=", "").split("-")[0]
+                    start = int(start_s) if start_s.isdigit() else 0
+                    body = payload[start:]
+                    self.send_response(206)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Range", f"bytes {start}-{len(payload) - 1}/{len(payload)}")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                if drop_first["enabled"]:
+                    drop_first["enabled"] = False
+                    half = len(payload) // 2
+                    self.wfile.write(payload[:half])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
+                self.wfile.write(payload)
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _RangeHandler)
+        t = threading.Thread(target=server.serve_forever, daemon=True)
+        t.start()
+        url = f"http://127.0.0.1:{server.server_address[1]}/model.gguf"
+
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                base = Path(td)
+                dest = base / "models" / "model.gguf"
+                metered_probe = NetworkProbe(
+                    cache_ttl_s=0.0,
+                    probe_fn=lambda: NetworkStatus(online=True, metered=True, cost_type="fixed", connection_kind="metered", summary_fr="Connexion 4G limitée."),
+                )
+                unrestricted_probe = NetworkProbe(
+                    cache_ttl_s=0.0,
+                    probe_fn=lambda: NetworkStatus(online=True, metered=False, cost_type="unrestricted", connection_kind="unrestricted"),
+                )
+
+                # 1. Blocage connexion 4G/limitée
+                dl_met = ModelDownloader(network_probe=metered_probe, chunk_size=8192)
+                with self.assertRaises(MeteredConnectionBlockedError):
+                    dl_met.download(url, dest, expected_size_bytes=len(payload), expected_sha256=good_sha)
+
+                # 2. Refus espace disque insuffisant
+                dl_low_disk = ModelDownloader(
+                    network_probe=unrestricted_probe,
+                    disk_usage_fn=lambda _p: SimpleNamespace(free=1024),
+                )
+                with self.assertRaises(InsufficientDiskSpaceError):
+                    dl_low_disk.download(url, dest, expected_size_bytes=len(payload), expected_sha256=good_sha)
+
+                # 3. Coupure à 50 % puis reprise HTTP Range -> succès SHA-256
+                dl_ok = ModelDownloader(network_probe=unrestricted_probe, chunk_size=8192)
+                progress_events = []
+                try:
+                    dl_ok.download(url, dest, expected_size_bytes=len(payload), expected_sha256=good_sha)
+                except Exception:
+                    pass
+                part_file = dest.with_name(dest.name + ".part")
+                self.assertTrue(part_file.exists())
+                self.assertGreater(part_file.stat().st_size, 0)
+                self.assertLess(part_file.stat().st_size, len(payload))
+
+                dl_ok.download(
+                    url,
+                    dest,
+                    expected_size_bytes=len(payload),
+                    expected_sha256=good_sha,
+                    on_progress=progress_events.append,
+                )
+                self.assertTrue(dest.exists())
+                self.assertFalse(part_file.exists())
+                self.assertEqual(dest.read_bytes(), payload)
+                self.assertTrue(any(p.resumed for p in progress_events))
+
+                # 4. Rejet SHA-256 corrompu
+                bad_dest = base / "models" / "bad.gguf"
+                with self.assertRaises(ChecksumMismatchError):
+                    dl_ok.download(url, bad_dest, expected_size_bytes=len(payload), expected_sha256="0" * 64)
+                self.assertFalse(bad_dest.exists())
+                self.assertFalse(bad_dest.with_name("bad.gguf.part").exists())
+
+                # 5. Pause (garde .part) et Annulation (supprime .part)
+                pause_dest = base / "models" / "paused.gguf"
+                h_pause = DownloadHandle()
+                h_pause.pause()
+                with self.assertRaises(DownloadPausedError):
+                    dl_ok.download(url, pause_dest, expected_size_bytes=len(payload), handle=h_pause)
+                self.assertTrue(pause_dest.with_name("paused.gguf.part").exists())
+
+                h_cancel = DownloadHandle()
+                h_cancel.cancel()
+                with self.assertRaises(DownloadCancelledError):
+                    dl_ok.download(url, pause_dest, expected_size_bytes=len(payload), handle=h_cancel)
+                self.assertFalse(pause_dest.with_name("paused.gguf.part").exists())
+
+                # 6. Autorisation explicite sur connexion limitée
+                met_dest = base / "metered" / "ok.gguf"
+                dl_met.download(url, met_dest, expected_size_bytes=len(payload), expected_sha256=good_sha, allow_metered=True)
+                self.assertTrue(met_dest.exists())
+
+                # 7. Usage, déplacement & suppression du dossier modèles
+                usage = get_storage_usage(base / "models")
+                self.assertEqual(usage["file_count"], 1)
+                moved_dir = base / "moved_models"
+                move_res = move_models_directory(base / "models", moved_dir)
+                self.assertEqual(move_res["moved_files"], 1)
+                self.assertTrue((moved_dir / "model.gguf").exists())
+                self.assertFalse((base / "models").exists())
+                freed = delete_local_models(moved_dir)
+                self.assertEqual(freed, len(payload))
+                self.assertFalse(moved_dir.exists())
+        finally:
+            server.shutdown()
+            server.server_close()
+
+    def test_p3_local_runtime_lifecycle_bearer_idle_unload_oom(self) -> None:
+        import sys
+        import tempfile
+        import time
+        from pathlib import Path
+
+        from tuxthographe.config import ModeConfig
+        from tuxthographe.core.error_catalog import TuxCatalogError
+        from tuxthographe.core.local_runtime import LocalLlamaRuntime, LocalLLMEngine
+
+        fake_server_code = r'''
+import argparse, http.server, json, sys
+
+parser = argparse.ArgumentParser()
+parser.add_argument("-m", required=True)
+parser.add_argument("--host", default="127.0.0.1")
+parser.add_argument("--port", type=int, required=True)
+parser.add_argument("--api-key", required=True)
+parser.add_argument("-c", type=int, default=2048)
+parser.add_argument("-t", type=int, default=1)
+parser.add_argument("-ngl", type=int, default=0)
+parser.add_argument("--cache-reuse", type=int, default=0)
+parser.add_argument("--no-webui", action="store_true")
+parser.add_argument("--spec-type", default="")
+parser.add_argument("--fail-ngram", action="store_true")
+parser.add_argument("--fail-oom", action="store_true")
+args = parser.parse_args()
+
+if args.fail_oom:
+    sys.stderr.write("error: out of memory allocating KV cache\n")
+    sys.stderr.flush()
+    sys.exit(2)
+if args.fail_ngram and args.spec_type:
+    sys.stderr.write("error: unknown argument --spec-type\n")
+    sys.stderr.flush()
+    sys.exit(1)
+
+expected_auth = f"Bearer {args.api_key}"
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        return
+    def _auth_ok(self):
+        return self.headers.get("Authorization") == expected_auth
+    def do_GET(self):
+        if self.path == "/health":
+            if not self._auth_ok():
+                self.send_response(401)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"status":"ok"}')
+            return
+        self.send_response(404)
+        self.end_headers()
+    def do_POST(self):
+        if not self._auth_ok():
+            self.send_response(401)
+            self.end_headers()
+            return
+        length = int(self.headers.get("Content-Length", "0"))
+        body = json.loads(self.rfile.read(length).decode("utf-8"))
+        has_no_think = (body.get("chat_template_kwargs") or {}).get("enable_thinking") is False
+        reply_text = f"LocalOK no_think={has_no_think} spec={args.spec_type or 'none'} host={args.host}"
+        chunk = {
+            "id": "cmp1",
+            "model": "qwen3-1.7b-q4km",
+            "choices": [{"delta": {"content": f"<think>hidden</think>{reply_text}"}}],
+        }
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        self.wfile.write(f"data: {json.dumps(chunk)}\n\n".encode("utf-8"))
+        self.wfile.write(b"data: [DONE]\n\n")
+        self.wfile.flush()
+
+srv = http.server.ThreadingHTTPServer((args.host, args.port), Handler)
+srv.serve_forever()
+'''
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            srv_script = base / "fake_llama_server.py"
+            srv_script.write_text(fake_server_code, encoding="utf-8")
+            fake_model = base / "dummy.gguf"
+            fake_model.write_bytes(b"GGUF")
+
+            toasts: list[tuple[str, str]] = []
+            captured_cmds: list[list[str]] = []
+
+            def _build_cmd(bin_p, model_p, port, token, threads, gpu_layers, use_ngram):
+                cmd = [
+                    sys.executable, str(bin_p),
+                    "-m", str(model_p),
+                    "--host", "127.0.0.1",
+                    "--port", str(port),
+                    "--api-key", token,
+                    "-c", "2048",
+                    "-t", str(threads),
+                    "-ngl", str(gpu_layers),
+                    "--cache-reuse", "256",
+                    "--no-webui",
+                ]
+                if use_ngram:
+                    cmd.extend(["--spec-type", "ngram-mod"])
+                captured_cmds.append(list(cmd))
+                return cmd
+
+            rt = LocalLlamaRuntime(
+                idle_unload_s=0.6,
+                startup_timeout_s=10.0,
+                on_status_toast=lambda m, k: toasts.append((m, k)),
+                command_builder=_build_cmd,
+            )
+            eng = LocalLLMEngine(
+                runtime=rt,
+                server_binary=srv_script,
+                model_path=fake_model,
+                model_id="qwen3-1.7b-q4km",
+                threads=4,
+                gpu_layers=0,
+                supports_no_think=True,
+            )
+            try:
+                mode_fast = ModeConfig(name="fast", label="Rapide", hotkey="Ctrl+Shift+Space", model="qwen3-1.7b-q4km")
+                res = eng.process_text("bonjour\r\nmonde", mode_fast, "sys", timeout_s=15.0)
+                self.assertEqual(res.provider, "local_llm")
+                self.assertEqual(res.engine_kind, "local_llm")
+                self.assertIn("LocalOK no_think=True spec=ngram-mod host=127.0.0.1", res.text)
+                self.assertNotIn("<think>", res.text)
+                self.assertTrue(any("Démarrage du moteur local" in m for m, _k in toasts))
+                self.assertTrue(rt.is_running)
+                proc_ref = rt._proc
+                self.assertIsNotNone(proc_ref)
+
+                # Vérifie refus sans Bearer token
+                import httpx
+
+                with httpx.Client(timeout=2.0) as client:
+                    unauth = client.get(f"http://127.0.0.1:{rt.port}/health", headers={"Authorization": "Bearer wrong"})
+                    self.assertEqual(unauth.status_code, 401)
+
+                # Vérifie déchargement automatique après inactivité (zéro zombie)
+                deadline = time.monotonic() + 4.0
+                while time.monotonic() < deadline and rt.is_running:
+                    time.sleep(0.1)
+                self.assertFalse(rt.is_running)
+                self.assertIsNotNone(proc_ref.poll())
+            finally:
+                rt.stop()
+
+            # Vérifie repli auto sans `--spec-type ngram-mod`
+            rt_fb = LocalLlamaRuntime(
+                idle_unload_s=10.0,
+                startup_timeout_s=10.0,
+                command_builder=lambda b, m, p, tok, th, ng, use_n: _build_cmd(b, m, p, tok, th, ng, use_n) + ["--fail-ngram"],
+            )
+            try:
+                base_url, tok = rt_fb.ensure_started(srv_script, fake_model, threads=2, gpu_layers=0)
+                self.assertTrue(base_url.startswith("http://127.0.0.1:"))
+                self.assertTrue(tok)
+                self.assertTrue(rt_fb.is_running)
+            finally:
+                rt_fb.stop()
+
+            # Vérifie classification TUX-LOC-OOM
+            rt_oom = LocalLlamaRuntime(
+                idle_unload_s=10.0,
+                startup_timeout_s=5.0,
+                command_builder=lambda b, m, p, tok, th, ng, use_n: _build_cmd(b, m, p, tok, th, ng, use_n) + ["--fail-oom"],
+            )
+            try:
+                with self.assertRaises(TuxCatalogError) as ctx:
+                    rt_oom.ensure_started(srv_script, fake_model, threads=2, gpu_layers=0)
+                self.assertEqual(ctx.exception.code, "TUX-LOC-OOM")
+            finally:
+                rt_oom.stop()
+
+    def test_p3_battery_privacy_routing_manifest_and_portable_config(self) -> None:
+        from pathlib import Path
+        from unittest.mock import MagicMock
+
+        from tuxthographe.config import AppConfig, export_portable_config, import_portable_config
+        from tuxthographe.core.error_catalog import TuxCatalogError
+        from tuxthographe.core.local_runtime import load_models_manifest
+        from tuxthographe.core.routing import HybridRouter
+        from tuxthographe.llm_common import CorrectionResult
+        from tuxthographe.llm_factory import LLMEngineRegistry
+
+        # 1. Validation manifeste + flake.nix LF
+        manifest = load_models_manifest()
+        self.assertEqual(manifest.get("manifest_version"), 1)
+        models = manifest.get("models") or []
+        self.assertGreaterEqual(len(models), 5)
+        for m in models:
+            self.assertTrue(str(m["url"]).startswith("https://"))
+            self.assertEqual(len(str(m["sha256"])), 64)
+            self.assertGreater(int(m["size_bytes"]), 0)
+        for tier in ("classique", "equilibre", "puissant"):
+            recs = [m for m in models if m["tier"] == tier and m.get("recommended")]
+            self.assertEqual(len(recs), 1, f"Exactement 1 modèle recommandé attendu pour {tier}")
+        flake_bytes = (Path(__file__).resolve().parent.parent / "flake.nix").read_bytes()
+        self.assertNotIn(b"\r\n", flake_bytes)
+        self.assertIn(b"models_manifest.json", flake_bytes)
+
+        # 2. Export/import portable préserve `local_models_dir` local
+        cfg = AppConfig(
+            local_tier_override="puissant",
+            local_selected_model_id="qwen3-4b-q4km",
+            local_models_dir=r"D:\MesModeles\Tux",
+            local_idle_unload_s=600,
+            battery_saver_enabled=True,
+            battery_saver_threshold_pct=25,
+            battery_saver_fallback="grammalecte",
+            allow_metered_downloads=True,
+        )
+        exported = export_portable_config(cfg)
+        self.assertEqual(exported["local_models_dir"], "")
+        fresh = AppConfig(local_models_dir=r"C:\LocalPC\models")
+        imported, _ignored = import_portable_config(fresh, exported)
+        self.assertEqual(imported.local_models_dir, r"C:\LocalPC\models")
+        self.assertEqual(imported.local_tier_override, "puissant")
+        self.assertEqual(imported.local_idle_unload_s, 600)
+        self.assertEqual(imported.battery_saver_threshold_pct, 25)
+        self.assertEqual(imported.battery_saver_fallback, "grammalecte")
+        self.assertTrue(imported.allow_metered_downloads)
+
+        # 3. Politique batterie + confidentialité inviolable
+        cloud_calls = {"n": 0}
+        local_llm_calls = {"n": 0}
+        gram_calls = {"n": 0}
+
+        class _FakeCloud:
+            provider_id = "gemini"
+
+            def set_api_key(self, _k: str) -> None:
+                return
+
+            def process_single_attempt(self, text, mode_cfg, sys_p, **kw):
+                cloud_calls["n"] += 1
+                res = CorrectionResult(text="Cloud OK", model="gemini-test", latency_ms=10, provider="gemini")
+                from tuxthographe.core.routing import AttemptMetric
+
+                return (res, AttemptMetric(provider="gemini", model="gemini-test", outcome="success"))
+
+        class _FakeLocalLLM:
+            provider_id = "local_llm"
+            engine_kind = "local_llm"
+
+            def is_available(self):
+                return True
+
+            def process_text(self, text, mode_cfg, sys_p, timeout_s=None):
+                local_llm_calls["n"] += 1
+                return CorrectionResult(text="Local LLM OK", model="qwen3", latency_ms=20, provider="local_llm", engine_kind="local_llm")
+
+        class _FakeGram:
+            provider_id = "grammalecte"
+            engine_kind = "classic_no_ai"
+
+            def is_available(self):
+                return True
+
+            def process_text(self, text, mode_cfg, sys_p, timeout_s=None):
+                gram_calls["n"] += 1
+                return CorrectionResult(text="Grammalecte OK", model="grammalecte-fr-2.3", latency_ms=2, provider="grammalecte", engine_kind="classic_no_ai")
+
+        low_cfg = AppConfig(
+            active_provider="gemini",
+            routing_policy="local_first",
+            battery_saver_enabled=True,
+            battery_saver_threshold_pct=20,
+            battery_saver_fallback="cloud",
+            privacy_blacklist_enabled=True,
+            privacy_blacklist_apps=["keepassxc.exe"],
+        )
+        low_cfg.set_provider_api_keys("gemini", ["AIzaBatKey1234567890"])
+        reg = LLMEngineRegistry(low_cfg, gemini_engine=_FakeCloud())  # type: ignore[arg-type]
+        router = HybridRouter(
+            registry=reg,
+            local_engines={"local_llm": _FakeLocalLLM(), "grammalecte": _FakeGram()},
+            battery_probe=lambda: {"present": True, "percent": 15, "plugged": False, "power_saver": False},
+        )
+
+        # Batterie faible + local_first + fallback cloud -> bascule Cloud avec note (0 LLM local)
+        res_bat_cloud = router.process_text("bonjour", low_cfg.fast_mode, "sys", low_cfg)
+        self.assertEqual(res_bat_cloud.provider, "gemini")
+        self.assertIn("économie batterie", res_bat_cloud.fallback_note.lower())
+        self.assertEqual(local_llm_calls["n"], 0)
+        self.assertEqual(cloud_calls["n"], 1)
+
+        # Batterie faible + LISTE NOIRE -> JAMAIS Cloud ! Privilégie Grammalecte
+        res_priv = router.process_text("secret", low_cfg.fast_mode, "sys", low_cfg, exe_name="keepassxc.exe")
+        self.assertEqual(res_priv.provider, "grammalecte")
+        self.assertEqual(res_priv.engine_kind, "classic_no_ai")
+        self.assertEqual(cloud_calls["n"], 1)
+        self.assertEqual(gram_calls["n"], 1)
+
+        # Batterie faible + battery_saver_fallback="grammalecte" -> Grammalecte
+        low_cfg.battery_saver_fallback = "grammalecte"
+        res_bat_gram = router.process_text("bonjour", low_cfg.fast_mode, "sys", low_cfg)
+        self.assertEqual(res_bat_gram.provider, "grammalecte")
+        self.assertEqual(cloud_calls["n"], 1)
+        self.assertEqual(gram_calls["n"], 2)
+
+        # Texte long >= 200 car. + private_strict + Grammalecte seul -> 0 SURGICAL_FALLBACK, 0 Cloud
+        gram_only_router = HybridRouter(
+            registry=reg,
+            local_engines={"grammalecte": _FakeGram()},
+        )
+        strict_cfg = AppConfig(routing_policy="private_strict", surgical_patch_enabled=True, surgical_patch_min_chars=200)
+        long_text = "Les enfant joue dans le jardin. " * 10
+        res_long = gram_only_router.process_text(long_text, strict_cfg.fast_mode, "sys", strict_cfg)
+        self.assertEqual(res_long.engine_kind, "classic_no_ai")
+        self.assertEqual(cloud_calls["n"], 1)
+        self.assertFalse(any(a.get("error_code") == "SURGICAL_FALLBACK" for a in res_long.attempts))
+
+        # Liste noire sans aucun moteur disponible -> TUX-PRIV-BLOCK (0 Cloud)
+        empty_router = HybridRouter(registry=reg, local_engines={"grammalecte": MagicMock(is_available=lambda: False)})
+        with self.assertRaises(TuxCatalogError) as ctx_blk:
+            empty_router.process_text("secret", low_cfg.fast_mode, "sys", low_cfg, exe_name="keepassxc.exe")
+        self.assertEqual(ctx_blk.exception.code, "TUX-PRIV-BLOCK")
+        self.assertEqual(cloud_calls["n"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

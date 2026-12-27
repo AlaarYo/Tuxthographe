@@ -597,6 +597,15 @@ class AppConfig:
     style_footprint_examples: list[str] = field(default_factory=list)
     style_footprint_by_profile: dict[str, list[str]] = field(default_factory=dict)
     show_style_metrics_in_sandbox: bool = False
+    local_tier_override: str = "auto"
+    local_selected_model_id: str = ""
+    local_models_dir: str = ""
+    local_idle_unload_s: int = 300
+    local_grammalecte_enabled: bool = True
+    battery_saver_enabled: bool = True
+    battery_saver_threshold_pct: int = 20
+    battery_saver_fallback: str = "cloud"
+    allow_metered_downloads: bool = False
     personal_dictionary: list[str] = field(default_factory=lambda: ["Tuxthographe"])
     profiles: list[ContextProfile] = field(default_factory=default_profiles)
     profiles_schema_version: int = PROFILES_SCHEMA_VERSION
@@ -638,6 +647,22 @@ class AppConfig:
         self.style_footprint_by_profile = cleaned_fp_by_prof
         if self.routing_policy not in {"auto", "private_strict", "local_first", "cloud_first"}:
             self.routing_policy = "auto"
+        self.local_tier_override = str(self.local_tier_override or "auto").strip().lower()
+        if self.local_tier_override not in {"auto", "classique", "equilibre", "puissant"}:
+            self.local_tier_override = "auto"
+        self.local_selected_model_id = str(self.local_selected_model_id or "").strip()
+        self.local_models_dir = str(self.local_models_dir or "").strip()
+        try:
+            self.local_idle_unload_s = max(0, min(3600, int(self.local_idle_unload_s)))
+        except (TypeError, ValueError):
+            self.local_idle_unload_s = 300
+        try:
+            self.battery_saver_threshold_pct = max(5, min(50, int(self.battery_saver_threshold_pct)))
+        except (TypeError, ValueError):
+            self.battery_saver_threshold_pct = 20
+        self.battery_saver_fallback = str(self.battery_saver_fallback or "cloud").strip().lower()
+        if self.battery_saver_fallback not in {"cloud", "grammalecte"}:
+            self.battery_saver_fallback = "cloud"
         self.provider_fallback_order = _normalize_fallback_order(self.provider_fallback_order)
         self.privacy_blacklist_apps = _clean_token_list(
             self.privacy_blacklist_apps, DEFAULT_PRIVACY_BLACKLIST_APPS
@@ -792,6 +817,13 @@ class AppConfig:
         if mode_name == "reformulate":
             return max(10, int(self.request_timeout_reformulate_s))
         return max(10, int(self.request_timeout_fast_s))
+
+    def get_models_dir(self) -> Path:
+        """Retourne le dossier de stockage des modèles locaux (configuré ou par défaut OS)."""
+        custom = (self.local_models_dir or "").strip()
+        if custom:
+            return Path(custom).expanduser()
+        return get_default_models_dir()
 
     def get_profile_by_id(self, profile_id: str) -> ContextProfile:
         for profile in self.profiles:
@@ -1090,6 +1122,19 @@ class AppConfig:
             if isinstance(data.get("style_footprint_by_profile"), dict)
             else {},
             show_style_metrics_in_sandbox=bool(data.get("show_style_metrics_in_sandbox", False)),
+            local_tier_override=str(data.get("local_tier_override", "auto") or "auto").strip().lower(),
+            local_selected_model_id=str(data.get("local_selected_model_id", "") or "").strip(),
+            local_models_dir=str(data.get("local_models_dir", "") or "").strip(),
+            local_idle_unload_s=int(data.get("local_idle_unload_s", 300))
+            if not isinstance(data.get("local_idle_unload_s", 300), bool)
+            else 300,
+            local_grammalecte_enabled=bool(data.get("local_grammalecte_enabled", True)),
+            battery_saver_enabled=bool(data.get("battery_saver_enabled", True)),
+            battery_saver_threshold_pct=int(data.get("battery_saver_threshold_pct", 20))
+            if not isinstance(data.get("battery_saver_threshold_pct", 20), bool)
+            else 20,
+            battery_saver_fallback=str(data.get("battery_saver_fallback", "cloud") or "cloud").strip().lower(),
+            allow_metered_downloads=bool(data.get("allow_metered_downloads", False)),
             personal_dictionary=dictionary,
             profiles=profiles,
             profiles_schema_version=PROFILES_SCHEMA_VERSION,
@@ -1097,11 +1142,12 @@ class AppConfig:
 
 
 def export_portable_config(config: AppConfig) -> dict[str, Any]:
-    """Exporte la configuration sans aucune clé API (compatible Desktop <-> Android)."""
+    """Exporte la configuration sans aucune clé API ni chemin local machine (Desktop <-> Android)."""
     payload = config.to_dict(encrypt_api_key=False)
     payload["api_key"] = ""
     payload["provider_api_keys"] = {}
     payload["provider_api_key_pools"] = {}
+    payload["local_models_dir"] = ""
     return payload
 
 
@@ -1200,6 +1246,14 @@ def import_portable_config(current: AppConfig, raw_data: dict[str, Any]) -> tupl
         "style_footprint_examples",
         "style_footprint_by_profile",
         "show_style_metrics_in_sandbox",
+        "local_tier_override",
+        "local_selected_model_id",
+        "local_idle_unload_s",
+        "local_grammalecte_enabled",
+        "battery_saver_enabled",
+        "battery_saver_threshold_pct",
+        "battery_saver_fallback",
+        "allow_metered_downloads",
         "personal_dictionary",
         "profiles",
         "profiles_schema_version",
@@ -1231,6 +1285,7 @@ def import_portable_config(current: AppConfig, raw_data: dict[str, Any]) -> tupl
     base["provider_api_keys"] = merged_keys
     base["api_key"] = merged_keys.get("gemini", "")
     base["start_with_windows"] = current.start_with_windows
+    base["local_models_dir"] = current.local_models_dir
 
     return (AppConfig.from_dict(base), ignored_dpapi)
 
@@ -1257,6 +1312,27 @@ def get_history_path() -> Path:
 def get_reports_dir() -> Path:
     """Retourne le dossier contenant les traces et rapports de test."""
     return get_config_path().parent / "test_reports"
+
+
+MODELS_DIR_ENV_VAR = "TUXTHOGRAPHE_MODELS_DIR"
+
+
+def get_default_models_dir() -> Path:
+    """Retourne le dossier par défaut de stockage des modèles locaux selon l'OS."""
+    env_override = os.environ.get(MODELS_DIR_ENV_VAR, "").strip()
+    if env_override:
+        return Path(env_override).expanduser()
+    if sys.platform == "win32":
+        local_appdata = os.environ.get("LOCALAPPDATA", "").strip()
+        if local_appdata:
+            return Path(local_appdata) / APP_NAME / "models"
+        return Path.home() / "AppData" / "Local" / APP_NAME / "models"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_NAME / "models"
+    xdg_data = os.environ.get("XDG_DATA_HOME", "").strip()
+    if xdg_data:
+        return Path(xdg_data) / APP_NAME.lower() / "models"
+    return Path.home() / ".local" / "share" / APP_NAME.lower() / "models"
 
 
 def load_config(path: Optional[Path] = None) -> AppConfig:

@@ -34,9 +34,12 @@ from tuxthographe.core.error_catalog import (
     classify_exception,
     format_catalog_error,
 )
+from tuxthographe.core.hardware_probe import probe_battery
 from tuxthographe.core.http_transport import get_shared_transport
 from tuxthographe.core.key_pool import KeyPoolManager
+from tuxthographe.core.local_runtime import LocalAIManager
 from tuxthographe.core.natural_style import analyze_style_metrics
+from tuxthographe.core.network_probe import NetworkProbe
 from tuxthographe.core.routing import HybridRouter
 from tuxthographe.core.uia_rules import should_allow_zero_selection_fallback
 from tuxthographe.engines.claude import ANTHROPIC_API_BASE, ClaudeEngine
@@ -119,6 +122,7 @@ class HistoryEntry:
     pasted_on_return: bool = False
     trace_id: str = ""
     provider: str = ""
+    engine_kind: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> "HistoryEntry":
@@ -141,6 +145,7 @@ class HistoryEntry:
             pasted_on_return=bool(data.get("pasted_on_return", False)),
             trace_id=str(data.get("trace_id", "")),
             provider=str(data.get("provider", "")),
+            engine_kind=str(data.get("engine_kind", "")),
         )
 
 
@@ -170,7 +175,28 @@ class TuxthographeController:
         # Alias historique conservé pour rétrocompatibilité (UI / tests existants)
         self.gemini: GeminiEngine = self.llm_registry.gemini
         self.key_pool = KeyPoolManager()
-        self.router = router or HybridRouter(registry=self.llm_registry, key_pool=self.key_pool)
+        self.network_probe: Optional[NetworkProbe] = NetworkProbe() if self._is_real_ops else None
+        self.local_ai: Optional[LocalAIManager] = (
+            LocalAIManager(
+                config=config,
+                network_probe=self.network_probe,
+                on_status_toast=self._emit_toast,
+            )
+            if self._is_real_ops
+            else None
+        )
+        if router is not None:
+            self.router = router
+        elif self.local_ai is not None and self.network_probe is not None:
+            self.router = HybridRouter(
+                registry=self.llm_registry,
+                key_pool=self.key_pool,
+                local_engines=self.local_ai.get_local_engines_dict(),
+                network_probe=self.network_probe.is_online,
+                battery_probe=probe_battery,
+            )
+        else:
+            self.router = HybridRouter(registry=self.llm_registry, key_pool=self.key_pool)
 
         self._max_history = max_history
         self._async_restore = async_restore
@@ -564,6 +590,11 @@ class TuxthographeController:
             self._work_queue.put(None)
             self._worker_thread.join(timeout=2.0)
             self._worker_thread = None
+        if self.local_ai is not None:
+            try:
+                self.local_ai.stop()
+            except Exception:
+                pass
         if self._is_real_ops:
             try:
                 get_shared_transport().close()
@@ -577,6 +608,8 @@ class TuxthographeController:
     def apply_config(self, new_config: AppConfig, persist: bool = True) -> list[str]:
         self.config = new_config
         self.llm_registry.sync_from_config(new_config)
+        if self.local_ai is not None:
+            self.local_ai.sync_from_config(new_config)
         self.key_pool.reset_auth_errors()
         if persist:
             save_config(new_config)
@@ -1133,6 +1166,7 @@ class TuxthographeController:
             result.style_metrics = analyze_style_metrics(text, result.text).to_dict()
 
             trace.provider = getattr(result, "provider", "") or provider_id
+            trace.engine_kind = str(getattr(result, "engine_kind", "") or "")
             trace.actual_model = result.model
             trace.corrected_text = result.text
             trace.raw_llm_output = getattr(result, "raw_output", "") or ""
@@ -1193,6 +1227,7 @@ class TuxthographeController:
                 clipboard_fallback=False,
                 trace_id=trace.trace_id,
                 provider=trace.provider,
+                engine_kind=trace.engine_kind,
             )
 
             if unchanged:
@@ -1288,6 +1323,8 @@ class TuxthographeController:
                     self._schedule_clipboard_restore(backup, paste_seq, delay_s=0.40)
                     restored = True
                     prefix = "Reformulé" if mode_name == "reformulate" else "Corrigé"
+                    if trace.engine_kind == "classic_no_ai":
+                        prefix = "Corrigé (Classique sans IA)"
                     sent_suffix = " & envoyé ↵" if auto_sent else ""
                     model_hint = f" ({result.model})" if result.fallback_note else ""
                     msg = f"{prefix}{model_hint}{sent_suffix} · {result.latency_ms / 1000:.2f}s"
@@ -1442,6 +1479,7 @@ class TuxthographeController:
             )
             result.style_metrics = analyze_style_metrics(text, result.text).to_dict()
             trace.provider = getattr(result, "provider", "") or provider_id
+            trace.engine_kind = str(getattr(result, "engine_kind", "") or "")
             trace.actual_model = result.model
             trace.corrected_text = result.text
             trace.raw_llm_output = getattr(result, "raw_output", "") or ""
@@ -1475,6 +1513,7 @@ class TuxthographeController:
                 unchanged=(result.text == text),
                 trace_id=trace.trace_id,
                 provider=trace.provider,
+                engine_kind=trace.engine_kind,
             )
             self._record_history(entry)
             return result

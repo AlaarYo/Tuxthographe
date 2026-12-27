@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import re
 import threading
 import time
-from typing import Optional
+from typing import Any, Optional
 
 import requests
 
 from tuxthographe.config import ModeConfig
 from tuxthographe.core.http_transport import HTTPTransport, HTTPTransportError, SSEEvent, get_shared_transport
+from tuxthographe.core.privacy import is_local_openai_url
 from tuxthographe.core.routing import AttemptMetric
 from tuxthographe.engines.base import compute_effective_ttft_timeout, parse_sse_json
 from tuxthographe.llm_common import CorrectionResult, finalize_llm_output
 
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+_THINK_BLOCK_RE = re.compile(r"^\s*<think>[\s\S]*?</think>\s*", re.IGNORECASE)
 
 
 def format_openai_compat_error(exc: Exception) -> str:
@@ -137,14 +140,20 @@ class OpenAICompatibleEngine:
         timeout_s: float = 35.0,
         ttft_timeout_s: float = 4.0,
         natural_style_cleanup: bool = True,
+        extra_body: Optional[dict[str, Any]] = None,
+        is_local_runtime: bool = False,
     ) -> tuple[CorrectionResult, AttemptMetric]:
-        """Exécute UNE tentative stricte OpenAI-compat SSE (pour HybridRouter)."""
+        """Exécute UNE tentative stricte OpenAI-compat SSE (pour HybridRouter / IA locale)."""
         model_name = (mode_cfg.model or "").strip()
         if not model_name:
             raise RuntimeError("Aucun modèle configuré pour le fournisseur OpenAI / Local.")
 
+        with self._lock:
+            base_url = self._base_url
+        is_local = bool(is_local_runtime) or is_local_openai_url(base_url)
+
         cleaned_input = text.strip()
-        payload = {
+        payload: dict[str, Any] = {
             "model": model_name,
             "temperature": max(0.0, min(2.0, float(mode_cfg.temperature))),
             "max_tokens": max(64, int(mode_cfg.max_output_tokens)),
@@ -154,13 +163,20 @@ class OpenAICompatibleEngine:
                 {"role": "user", "content": f"<texte>\n{cleaned_input}\n</texte>"},
             ],
         }
-        eff_ttft = compute_effective_ttft_timeout(mode_cfg, ttft_timeout_s, timeout_s)
+        if extra_body:
+            payload.update(extra_body)
+
+        eff_total = max(float(timeout_s), 60.0) if is_local else float(timeout_s)
+        eff_ttft = compute_effective_ttft_timeout(mode_cfg, ttft_timeout_s, eff_total)
+        if is_local:
+            eff_ttft = min(eff_total, max(eff_ttft, 20.0))
+
         resp = self._get_transport().stream_post_sse(
             self._endpoint("/chat/completions"),
             headers=self._headers(api_key_override=api_key, accept_sse=True),
             json_payload=payload,
             ttft_timeout_s=eff_ttft,
-            total_timeout_s=float(timeout_s),
+            total_timeout_s=eff_total,
             is_token_event=_is_openai_token_event,
         )
 
@@ -199,12 +215,16 @@ class OpenAICompatibleEngine:
         raw_output = "".join(text_parts)
         if not raw_output.strip():
             raise RuntimeError("Réponse vide renvoyée par le serveur OpenAI-compatible.")
+        cleaned_raw = _THINK_BLOCK_RE.sub("", raw_output) if is_local else raw_output
+        if not cleaned_raw.strip():
+            cleaned_raw = raw_output
 
         final_text = finalize_llm_output(
             text,
-            raw_output,
+            cleaned_raw,
             natural_style_cleanup=natural_style_cleanup,
         )
+        engine_kind = "local_llm" if is_local else "cloud_llm"
         res = CorrectionResult(
             text=final_text,
             model=actual_model,
@@ -218,6 +238,7 @@ class OpenAICompatibleEngine:
             raw_output=raw_output,
             ttft_ms=resp.ttft_ms,
             key_index=key_index,
+            engine_kind=engine_kind,
         )
         metric = AttemptMetric(
             provider="openai_compatible",
