@@ -429,6 +429,7 @@ class HybridRouter:
         classic_only: bool = False,
         prefer_classic_first: bool = False,
         fallback_note_prefix: str = "",
+        natural_style_cleanup: bool = True,
     ) -> Optional[CorrectionResult]:
         available = self._available_local_engines()
         if not available:
@@ -444,7 +445,16 @@ class HybridRouter:
 
         for local_name, local_engine in ordered:
             try:
-                res = local_engine.process_text(text, mode_cfg, system_prompt, timeout_s=timeout_s)
+                try:
+                    res = local_engine.process_text(
+                        text,
+                        mode_cfg,
+                        system_prompt,
+                        timeout_s=timeout_s,
+                        natural_style_cleanup=natural_style_cleanup,
+                    )
+                except TypeError:
+                    res = local_engine.process_text(text, mode_cfg, system_prompt, timeout_s=timeout_s)
                 if not getattr(res, "engine_kind", ""):
                     res.engine_kind = "classic_no_ai" if _is_classic_no_ai_engine(local_name, local_engine) else "local_llm"
                 if fallback_note_prefix:
@@ -494,6 +504,7 @@ class HybridRouter:
         timeout_s: float,
         ttft_timeout_s: float,
         attempts: list[AttemptMetric],
+        natural_style_cleanup: bool = True,
     ) -> CorrectionResult:
         chunks = split_text_into_paragraph_chunks(text, FAST_CHUNK_THRESHOLD_CHARS)
         out_parts: list[str] = []
@@ -507,15 +518,27 @@ class HybridRouter:
             if not chunk_body.strip():
                 out_parts.append(chunk_body + sep)
                 continue
-            chunk_res, chunk_metric = engine.process_single_attempt(
-                chunk_body,
-                mode_cfg,
-                system_prompt,
-                api_key=api_key,
-                key_index=key_index,
-                timeout_s=timeout_s,
-                ttft_timeout_s=ttft_timeout_s,
-            )
+            try:
+                chunk_res, chunk_metric = engine.process_single_attempt(
+                    chunk_body,
+                    mode_cfg,
+                    system_prompt,
+                    api_key=api_key,
+                    key_index=key_index,
+                    timeout_s=timeout_s,
+                    ttft_timeout_s=ttft_timeout_s,
+                    natural_style_cleanup=natural_style_cleanup,
+                )
+            except TypeError:
+                chunk_res, chunk_metric = engine.process_single_attempt(
+                    chunk_body,
+                    mode_cfg,
+                    system_prompt,
+                    api_key=api_key,
+                    key_index=key_index,
+                    timeout_s=timeout_s,
+                    ttft_timeout_s=ttft_timeout_s,
+                )
             attempts.append(chunk_metric)
             if idx == 0:
                 first_ttft = chunk_metric.ttft_ms
@@ -747,6 +770,7 @@ class HybridRouter:
                                     timeout_s=timeout_s,
                                     ttft_timeout_s=ttft_timeout_s,
                                     attempts=attempts,
+                                    natural_style_cleanup=natural_style_cleanup,
                                 )
                                 if api_key:
                                     self.key_pool.mark_success(provider_id, api_key)
@@ -800,7 +824,9 @@ class HybridRouter:
             url=url,
             wm_class=wm_class,
         )
-        battery_saving = self._is_battery_saving(config)
+        avail_locals = self._available_local_engines()
+        has_heavy_local = any(not _is_classic_no_ai_engine(n, e) for n, e in avail_locals)
+        battery_saving = self._is_battery_saving(config) if avail_locals else False
         cloud_allowed = True
         decision = f"policy:{policy}"
         battery_cloud_note = ""
@@ -808,7 +834,7 @@ class HybridRouter:
         if priv.blocked:
             cloud_allowed = False
             decision = f"privacy_blacklist:{priv.matched_rule}"
-            if self._available_local_engines():
+            if avail_locals:
                 local_res = self._try_local_engines(
                     text,
                     mode_cfg,
@@ -818,6 +844,7 @@ class HybridRouter:
                     decision,
                     prefer_classic_first=battery_saving,
                     fallback_note_prefix=("Économie batterie" if battery_saving else ""),
+                    natural_style_cleanup=natural_style_cleanup,
                 )
                 if local_res is not None:
                     return local_res
@@ -837,7 +864,7 @@ class HybridRouter:
         if cloud_allowed and not self._is_network_online():
             cloud_allowed = False
             decision = "network:offline"
-            if self._available_local_engines():
+            if avail_locals:
                 local_res = self._try_local_engines(
                     text,
                     mode_cfg,
@@ -846,6 +873,7 @@ class HybridRouter:
                     attempts,
                     decision,
                     prefer_classic_first=battery_saving,
+                    natural_style_cleanup=natural_style_cleanup,
                 )
                 if local_res is not None:
                     return local_res
@@ -858,8 +886,7 @@ class HybridRouter:
 
         # 4. État batterie simplifié (jamais de jonglage LLM lourd → petit LLM)
         bat_fallback = str(getattr(config, "battery_saver_fallback", "cloud") or "cloud").strip().lower()
-        avail_locals = self._available_local_engines()
-        if battery_saving and policy == "local_first" and cloud_allowed:
+        if battery_saving and policy == "local_first" and cloud_allowed and has_heavy_local:
             decision = "policy:local_first:battery_saver"
             if bat_fallback == "grammalecte":
                 classic_res = self._try_local_engines(
@@ -871,13 +898,14 @@ class HybridRouter:
                     decision,
                     classic_only=True,
                     fallback_note_prefix="Mode économie batterie → correction classique (sans IA)",
+                    natural_style_cleanup=natural_style_cleanup,
                 )
                 if classic_res is not None:
                     return classic_res
             battery_cloud_note = "Mode économie batterie → bascule Cloud (IA locale mise en pause)"
 
         try_local_first = (
-            (policy == "local_first" and not battery_saving)
+            (policy == "local_first" and not (battery_saving and has_heavy_local))
             or (not cloud_allowed and bool(avail_locals))
         )
         if try_local_first and avail_locals:
@@ -890,6 +918,7 @@ class HybridRouter:
                 decision,
                 prefer_classic_first=battery_saving,
                 fallback_note_prefix=("Économie batterie" if (battery_saving and not cloud_allowed) else ""),
+                natural_style_cleanup=natural_style_cleanup,
             )
             if local_res is not None:
                 return local_res
@@ -940,6 +969,7 @@ class HybridRouter:
                     attempts,
                     f"{decision}:no_cloud_keys",
                     prefer_classic_first=battery_saving,
+                    natural_style_cleanup=natural_style_cleanup,
                 )
                 if local_res is not None:
                     return local_res
@@ -1006,7 +1036,7 @@ class HybridRouter:
                     break
 
         # Ultime repli local si cloud a échoué (mode auto / local_first)
-        if self._available_local_engines() and not try_local_first and policy in ("auto", "local_first"):
+        if avail_locals and not try_local_first and policy in ("auto", "local_first"):
             local_res = self._try_local_engines(
                 text,
                 mode_cfg,
@@ -1015,6 +1045,7 @@ class HybridRouter:
                 attempts,
                 f"{decision}:cloud_failed",
                 prefer_classic_first=battery_saving,
+                natural_style_cleanup=natural_style_cleanup,
             )
             if local_res is not None:
                 return local_res

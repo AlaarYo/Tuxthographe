@@ -480,7 +480,7 @@ def _linux_probe_battery() -> BatteryInfo:
     except OSError:
         pass
 
-    if not power_saver:
+    if not power_saver and shutil.which("powerprofilesctl") is not None:
         out = _run_quiet_cmd(["powerprofilesctl", "get"], timeout_s=1.5).strip().lower()
         if out == "power-saver":
             power_saver = True
@@ -500,6 +500,8 @@ def _linux_probe_gpus() -> list[GpuInfo]:
     if drm_dir.exists():
         try:
             for card in sorted(drm_dir.glob("card[0-9]*")):
+                if not re.fullmatch(r"card\d+", card.name):
+                    continue
                 dev = card / "device"
                 vendor_file = dev / "vendor"
                 if not vendor_file.exists():

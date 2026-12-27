@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import subprocess
 import sys
 import threading
@@ -178,7 +179,7 @@ def parse_nmcli_output(
 ) -> NetworkStatus:
     """Parse la sortie de `nmcli -t -f GENERAL.METERED,GENERAL.STATE device show`."""
     conn_low = (connectivity_stdout or "").strip().lower()
-    if conn_low in ("none", "portal"):
+    if conn_low in ("none", "portal", "aucun", "portail"):
         st = NetworkStatus(
             online=False,
             metered=False,
@@ -205,11 +206,26 @@ def parse_nmcli_output(
     if cur:
         blocks.append(cur)
 
-    active_blocks = [b for b in blocks if "100" in b.get("GENERAL.STATE", "") or "connected" in b.get("GENERAL.STATE", "")]
-    active_blocks = [b for b in active_blocks if "disconnected" not in b.get("GENERAL.STATE", "")]
+    active_blocks = [
+        b
+        for b in blocks
+        if (
+            "100" in b.get("GENERAL.STATE", "")
+            or "connected" in b.get("GENERAL.STATE", "")
+            or "connecté" in b.get("GENERAL.STATE", "")
+        )
+    ]
+    active_blocks = [
+        b
+        for b in active_blocks
+        if (
+            "disconnected" not in b.get("GENERAL.STATE", "")
+            and "déconnecté" not in b.get("GENERAL.STATE", "")
+        )
+    ]
 
     if not active_blocks:
-        if conn_low == "full":
+        if conn_low in ("full", "complet"):
             st = NetworkStatus(online=True, metered=False, cost_type="unknown", connection_kind="unknown", source="nmcli")
         else:
             st = NetworkStatus(online=False, metered=False, cost_type="offline", connection_kind="offline", source="nmcli")
@@ -221,11 +237,11 @@ def parse_nmcli_output(
     any_no = False
     for b in active_blocks:
         m = b.get("GENERAL.METERED", "")
-        if "yes" in m:
+        if "yes" in m or "oui" in m:
             any_metered = True
-            if "guessed" in m:
+            if "guessed" in m or "supposé" in m:
                 any_guessed = True
-        elif "no" in m:
+        elif "no" in m or "non" in m:
             any_no = True
 
     if any_metered:
@@ -345,12 +361,14 @@ def _probe_linux_dbus_gio() -> Optional[NetworkStatus]:
 
 def _probe_linux_nmcli() -> Optional[NetworkStatus]:
     try:
+        nm_env = {**os.environ, "LC_ALL": "C", "LANG": "C"}
         dev_res = subprocess.run(
             ["nmcli", "-t", "-f", "GENERAL.METERED,GENERAL.STATE", "device", "show"],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
             timeout=1.5,
+            env=nm_env,
         )
         if dev_res.returncode != 0:
             return None
@@ -362,6 +380,7 @@ def _probe_linux_nmcli() -> Optional[NetworkStatus]:
                 stderr=subprocess.DEVNULL,
                 text=True,
                 timeout=1.5,
+                env=nm_env,
             )
             if conn_res.returncode == 0:
                 conn_out = conn_res.stdout

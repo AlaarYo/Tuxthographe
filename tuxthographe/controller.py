@@ -720,6 +720,7 @@ class TuxthographeController:
             config=self.config,
             ops_module=self._ops,
             hotkey_errors=self.hotkey_errors,
+            local_ai_manager=self.local_ai,
         )
         return self.telemetry.export_reports(env, target_dir=target_dir)
 
@@ -1256,6 +1257,12 @@ class TuxthographeController:
                         self._schedule_clipboard_restore(backup, paste_seq, delay_s=0.40)
                         restored = True
                         prefix = "Reformulé" if mode_name == "reformulate" else "Corrigé"
+                        if trace.engine_kind == "classic_no_ai":
+                            prefix = (
+                                "Corrigé (Classique sans IA — pas de reformulation)"
+                                if mode_name == "reformulate"
+                                else "Corrigé (Classique sans IA)"
+                            )
                         sent_suffix = " & envoyé ↵" if auto_sent else ""
                         model_hint = f" ({result.model})" if result.fallback_note else ""
                         msg = f"{prefix}{model_hint}{sent_suffix} (fenêtre ramenée) · {result.latency_ms / 1000:.2f}s"
@@ -1324,7 +1331,11 @@ class TuxthographeController:
                     restored = True
                     prefix = "Reformulé" if mode_name == "reformulate" else "Corrigé"
                     if trace.engine_kind == "classic_no_ai":
-                        prefix = "Corrigé (Classique sans IA)"
+                        prefix = (
+                            "Corrigé (Classique sans IA — pas de reformulation)"
+                            if mode_name == "reformulate"
+                            else "Corrigé (Classique sans IA)"
+                        )
                     sent_suffix = " & envoyé ↵" if auto_sent else ""
                     model_hint = f" ({result.model})" if result.fallback_note else ""
                     msg = f"{prefix}{model_hint}{sent_suffix} · {result.latency_ms / 1000:.2f}s"

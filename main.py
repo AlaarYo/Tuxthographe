@@ -101,7 +101,9 @@ def main() -> int:
     if args.diagnose:
         ops = platform_ops.get_platform_ops()
         tm = TelemetryManager(persist=False, extra_secrets_provider=lambda: [
-            config.get_effective_api_key(p) for p in ("gemini", "claude", "openai_compatible")
+            k
+            for p in ("gemini", "claude", "openai_compatible")
+            for k in config.get_effective_api_keys(p)
         ])
         snap = tm.collect_environment_snapshot(config=config, ops_module=ops)
         print(json.dumps(snap, ensure_ascii=False, indent=2))

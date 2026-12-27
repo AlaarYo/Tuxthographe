@@ -16,6 +16,9 @@ from typing import Optional
 SURGICAL_PATCH_MIN_CHARS_DEFAULT = 200
 
 _CODE_FENCE_JSON_RE = re.compile(r"^\s*```(?:json)?\s*\r?\n([\s\S]*?)\r?\n\s*```\s*$", re.IGNORECASE)
+_THINK_PREFIX_RE = re.compile(r"^\s*<think>[\s\S]*?</think>\s*", re.IGNORECASE)
+_TEXT_TAG_START_RE = re.compile(r"^\s*<texte>\s*\r?\n?", re.IGNORECASE)
+_TEXT_TAG_END_RE = re.compile(r"\r?\n?\s*</texte>\s*$", re.IGNORECASE)
 _JSON_LEAK_MARKERS: tuple[str, ...] = ('"find":', '"replace":', '[{"find"')
 _CONTEXT_KEEP_PREFIXES: tuple[str, ...] = (
     "Contexte :",
@@ -70,6 +73,11 @@ def build_surgical_patch_prompt(base_system_prompt: str) -> str:
 
 def _strip_single_json_fence(raw_output: str) -> str:
     raw = (raw_output or "").strip()
+    if raw:
+        raw = _THINK_PREFIX_RE.sub("", raw).strip()
+    if raw and _TEXT_TAG_START_RE.match(raw) and _TEXT_TAG_END_RE.search(raw):
+        raw = _TEXT_TAG_START_RE.sub("", raw, count=1)
+        raw = _TEXT_TAG_END_RE.sub("", raw, count=1).strip()
     match = _CODE_FENCE_JSON_RE.match(raw)
     if match:
         return match.group(1).strip()
@@ -206,7 +214,24 @@ def apply_surgical_patches(
             skipped += 1
             continue
 
-        spans = _find_all_occurrences(original_text, patch.find)
+        eff_find = patch.find
+        eff_replace = patch.replace
+        eff_before = patch.before
+        eff_after = patch.after
+
+        spans = _find_all_occurrences(original_text, eff_find)
+        if not spans and "\r\n" in original_text and "\n" in eff_find and "\r\n" not in eff_find:
+            crlf_find = eff_find.replace("\n", "\r\n")
+            crlf_spans = _find_all_occurrences(original_text, crlf_find)
+            if crlf_spans:
+                spans = crlf_spans
+                eff_find = crlf_find
+                if "\n" in eff_replace and "\r\n" not in eff_replace:
+                    eff_replace = eff_replace.replace("\n", "\r\n")
+                if "\n" in eff_before and "\r\n" not in eff_before:
+                    eff_before = eff_before.replace("\n", "\r\n")
+                if "\n" in eff_after and "\r\n" not in eff_after:
+                    eff_after = eff_after.replace("\n", "\r\n")
         if not spans:
             return SurgicalApplyResult(
                 ok=False,
@@ -230,7 +255,7 @@ def apply_surgical_patches(
                     fallback_needed=True,
                 )
         else:
-            disamb = _disambiguate_by_context(original_text, spans, patch.before, patch.after)
+            disamb = _disambiguate_by_context(original_text, spans, eff_before, eff_after)
             if disamb is None:
                 return SurgicalApplyResult(
                     ok=False,
@@ -251,7 +276,7 @@ def apply_surgical_patches(
                 fallback_needed=True,
             )
 
-        resolved.append((chosen[0], chosen[1], patch.replace))
+        resolved.append((chosen[0], chosen[1], eff_replace))
 
     if not resolved:
         return SurgicalApplyResult(ok=True, text=original_text, applied_count=0, skipped_count=skipped)

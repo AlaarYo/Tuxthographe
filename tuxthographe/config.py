@@ -536,6 +536,15 @@ def _clean_token_list(raw_items: Any, default_items: list[str]) -> list[str]:
     return cleaned
 
 
+def _safe_int(value: Any, default: int) -> int:
+    if isinstance(value, bool) or value is None:
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _normalize_fallback_order(raw_order: Any) -> list[str]:
     base = list(PROVIDER_ORDER)
     if not isinstance(raw_order, (list, tuple)):
@@ -1111,9 +1120,9 @@ class AppConfig:
             reduced_motion=bool(data.get("reduced_motion", False)),
             natural_style_enabled=bool(data.get("natural_style_enabled", True)),
             surgical_patch_enabled=bool(data.get("surgical_patch_enabled", True)),
-            surgical_patch_min_chars=int(data.get("surgical_patch_min_chars", 200) or 200)
-            if not isinstance(data.get("surgical_patch_min_chars", 200), bool)
-            else 200,
+            surgical_patch_min_chars=(
+                _v if (_v := _safe_int(data.get("surgical_patch_min_chars", 200), 200)) > 0 else 200
+            ),
             style_footprint_enabled=bool(data.get("style_footprint_enabled", False)),
             style_footprint_scope=str(data.get("style_footprint_scope", "per_profile") or "per_profile").strip().lower(),
             style_footprint_examples=data.get("style_footprint_examples")
@@ -1126,15 +1135,11 @@ class AppConfig:
             local_tier_override=str(data.get("local_tier_override", "auto") or "auto").strip().lower(),
             local_selected_model_id=str(data.get("local_selected_model_id", "") or "").strip(),
             local_models_dir=str(data.get("local_models_dir", "") or "").strip(),
-            local_idle_unload_s=int(data.get("local_idle_unload_s", 300))
-            if not isinstance(data.get("local_idle_unload_s", 300), bool)
-            else 300,
+            local_idle_unload_s=_safe_int(data.get("local_idle_unload_s", 300), 300),
             local_grammalecte_enabled=bool(data.get("local_grammalecte_enabled", True)),
             battery_saver_enabled=bool(data.get("battery_saver_enabled", True)),
             battery_saver_os_only=bool(data.get("battery_saver_os_only", True)),
-            battery_saver_threshold_pct=int(data.get("battery_saver_threshold_pct", 20))
-            if not isinstance(data.get("battery_saver_threshold_pct", 20), bool)
-            else 20,
+            battery_saver_threshold_pct=_safe_int(data.get("battery_saver_threshold_pct", 20), 20),
             battery_saver_fallback=str(data.get("battery_saver_fallback", "cloud") or "cloud").strip().lower(),
             allow_metered_downloads=bool(data.get("allow_metered_downloads", False)),
             personal_dictionary=dictionary,
@@ -1425,6 +1430,8 @@ def render_system_prompt(
             template = DEFAULT_REFORMULATE_PROMPT if natural_style_enabled else CLASSIC_REFORMULATE_PROMPT
         elif not natural_style_enabled and raw_template.strip() == DEFAULT_REFORMULATE_PROMPT.strip():
             template = CLASSIC_REFORMULATE_PROMPT
+        elif natural_style_enabled and raw_template.strip() == CLASSIC_REFORMULATE_PROMPT.strip():
+            template = DEFAULT_REFORMULATE_PROMPT
         else:
             template = raw_template
     else:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import importlib
+import importlib.util
 import re
 import sys
 import threading
@@ -106,6 +107,11 @@ def find_grammalecte_parent(models_dir: Optional[Path] = None) -> Optional[Path]
     for cand in candidates:
         if (cand / "grammalecte" / "__init__.py").exists():
             return cand
+    if models_dir is not None:
+        base = Path(models_dir).expanduser()
+        if base.exists():
+            for cand in base.glob("*/grammalecte/__init__.py"):
+                return cand.parent.parent
     return None
 
 
@@ -175,6 +181,13 @@ def _load_grammar_checker(models_dir: Optional[Path] = None) -> Any:
             parent_str = str(parent.resolve())
             if parent_str not in sys.path:
                 sys.path.insert(0, parent_str)
+
+        existing_mod = sys.modules.get("grammalecte")
+        if existing_mod is not None:
+            mod_file = getattr(existing_mod, "__file__", None)
+            if not mod_file or not Path(mod_file).exists():
+                for mod_name in [k for k in list(sys.modules) if k == "grammalecte" or k.startswith("grammalecte.")]:
+                    sys.modules.pop(mod_name, None)
 
         import grammalecte  # type: ignore[import-not-found]
 
@@ -336,6 +349,19 @@ class GrammalecteEngine:
                 if _overlaps_any(start, end, protected_spans) or _overlaps_any(start, end, occupied):
                     continue
                 repl = str(suggs[0])
+                # Protège les mots du dictionnaire personnel contenus dans un span grammatical multi-mots
+                if repl and orig_span != repl and protected_words:
+                    breaks_protected = False
+                    for pw in protected_words:
+                        pat = re.compile(
+                            rf"(?<![A-Za-zÀ-ÖØ-öø-ÿ]){re.escape(pw)}(?![A-Za-zÀ-ÖØ-öø-ÿ])",
+                            re.IGNORECASE,
+                        )
+                        if pat.search(orig_span) and not pat.search(repl):
+                            breaks_protected = True
+                            break
+                    if breaks_protected:
+                        continue
                 # Garde la casse de début de phrase si Grammalecte propose en minuscule
                 if repl and orig_span != repl:
                     if orig_span[:1].isupper() and repl[:1].islower() and _is_sentence_start(current, start):
@@ -350,9 +376,9 @@ class GrammalecteEngine:
                     continue
                 start = int(err.get("nStart", -1))
                 end = int(err.get("nEnd", -1))
-                word = str(err.get("sValue") or current[start:end] or "")
                 if start < 0 or end <= start or end > len(current):
                     continue
+                word = str(err.get("sValue") or current[start:end] or "")
                 if word.lower() in protected_words:
                     continue
                 if _overlaps_any(start, end, protected_spans) or _overlaps_any(start, end, occupied):

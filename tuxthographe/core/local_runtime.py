@@ -7,6 +7,7 @@ import ctypes
 import json
 import os
 import secrets
+import shutil
 import signal
 import socket
 import stat
@@ -24,6 +25,7 @@ import httpx
 
 from tuxthographe.core.error_catalog import TuxCatalogError
 from tuxthographe.core.hardware_probe import HardwareProfile, probe_hardware
+from tuxthographe.core.http_transport import HTTPTransport
 from tuxthographe.core.model_downloader import (
     DownloadHandle,
     DownloadProgress,
@@ -252,26 +254,52 @@ def _extract_runtime_archive(archive_path: Path, target_dir: Path, binary_name: 
                 else:
                     out_path.parent.mkdir(parents=True, exist_ok=True)
                     with zf.open(info, "r") as src, out_path.open("wb") as dst:
-                        dst.write(src.read())
+                        shutil.copyfileobj(src, dst)
     elif name_low.endswith((".tar.gz", ".tgz")):
+        pending_links: list[tuple[str, Path, Path, str]] = []
         with tarfile.open(archive_path, "r:gz") as tf:
             for member in tf.getmembers():
                 mpath = Path(member.name)
-                if mpath.is_absolute() or ".." in mpath.parts or member.issym() or member.islnk():
+                if mpath.is_absolute() or ".." in mpath.parts:
                     raise RuntimeError(f"Entrée TAR dangereuse refusée : {member.name}")
                 out_path = (dest_root / mpath).resolve()
                 try:
                     out_path.relative_to(dest_root)
                 except ValueError as exc:
                     raise RuntimeError(f"Extraction TAR hors cible refusée : {member.name}") from exc
-                if member.isdir():
+                if member.issym() or member.islnk():
+                    link_raw = str(member.linkname or "")
+                    link_path = Path(link_raw)
+                    if not link_raw or link_path.is_absolute():
+                        raise RuntimeError(f"Entrée TAR dangereuse refusée : {member.name}")
+                    resolved_target = (
+                        (out_path.parent / link_path).resolve()
+                        if member.issym()
+                        else (dest_root / link_path).resolve()
+                    )
+                    try:
+                        resolved_target.relative_to(dest_root)
+                    except ValueError as exc:
+                        raise RuntimeError(f"Entrée TAR dangereuse refusée : {member.name}") from exc
+                    pending_links.append(
+                        ("sym" if member.issym() else "hard", out_path, resolved_target, link_raw)
+                    )
+                elif member.isdir():
                     out_path.mkdir(parents=True, exist_ok=True)
                 elif member.isfile():
                     out_path.parent.mkdir(parents=True, exist_ok=True)
                     src = tf.extractfile(member)
                     if src is not None:
                         with src, out_path.open("wb") as dst:
-                            dst.write(src.read())
+                            shutil.copyfileobj(src, dst)
+        for kind, out_path, resolved_target, link_raw in pending_links:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            if out_path.exists() or out_path.is_symlink():
+                out_path.unlink()
+            if kind == "sym":
+                os.symlink(link_raw, out_path)
+            else:
+                os.link(resolved_target, out_path)
     else:
         raise RuntimeError(f"Format d'archive runtime non supporté : {archive_path.name}")
 
@@ -397,6 +425,7 @@ class LocalLlamaRuntime:
         command_builder: Optional[Callable[[Path, Path, int, str, int, int, bool], list[str]]] = None,
     ) -> None:
         self._lock = threading.Lock()
+        self._start_lock = threading.Lock()
         self.idle_unload_s = max(0.0, float(idle_unload_s))
         self.startup_timeout_s = max(1.0, float(startup_timeout_s))
         self._on_status_toast = on_status_toast
@@ -501,7 +530,7 @@ class LocalLlamaRuntime:
         deadline = time.monotonic() + self.startup_timeout_s
         health_url = f"http://127.0.0.1:{port}/health"
         headers = {"Authorization": f"Bearer {token}"}
-        with httpx.Client(timeout=2.0) as client:
+        with httpx.Client(timeout=2.0, trust_env=False) as client:
             while time.monotonic() < deadline:
                 if proc.poll() is not None:
                     return (False, self.get_stderr_tail() or f"Processus arrêté (code {proc.returncode}).")
@@ -596,7 +625,8 @@ class LocalLlamaRuntime:
             self._terminate_proc(proc, job)
             if t is not None:
                 t.join(timeout=1.0)
-            return (False, err_text)
+            final_stderr = self.get_stderr_tail()
+            return (False, final_stderr or err_text)
 
         with self._lock:
             self._proc = proc
@@ -619,51 +649,52 @@ class LocalLlamaRuntime:
         gpu_layers: int = 0,
     ) -> tuple[str, str]:
         """Démarre (ou réutilise) `llama-server` et retourne `(base_url, bearer_token)`."""
-        with self._lock:
-            if (
-                self._proc is not None
-                and self._proc.poll() is None
-                and self._model_path == model_path
-                and self._server_binary == server_binary
-            ):
-                self._last_used_at = time.monotonic()
-                return (f"http://127.0.0.1:{self._port}/v1", self._token)
+        with self._start_lock:
+            with self._lock:
+                if (
+                    self._proc is not None
+                    and self._proc.poll() is None
+                    and self._model_path == model_path
+                    and self._server_binary == server_binary
+                ):
+                    self._last_used_at = time.monotonic()
+                    return (f"http://127.0.0.1:{self._port}/v1", self._token)
 
-        # Modèle différent ou serveur arrêté
-        self.stop()
+            # Modèle différent ou serveur arrêté
+            self.stop()
 
-        if self._on_status_toast is not None:
-            try:
-                self._on_status_toast("Démarrage du moteur local… (3–5 s)", "working")
-            except Exception:
-                pass
+            if self._on_status_toast is not None:
+                try:
+                    self._on_status_toast("Démarrage du moteur local… (3–5 s)", "working")
+                except Exception:
+                    pass
 
-        self._used_cpu_fallback = False
-        ok, err_text = self._spawn_once(server_binary, model_path, threads, gpu_layers, use_ngram_mod=True)
-        if not ok:
-            low = (err_text or "").lower()
-            if any(m in low for m in _NGRAM_UNSUPPORTED_MARKERS):
-                ok, err_text = self._spawn_once(server_binary, model_path, threads, gpu_layers, use_ngram_mod=False)
-
-        # Q3.6 : Repli automatique Vulkan -> CPU (-ngl 0) si le démarrage GPU échoue
-        if not ok and gpu_layers > 0:
-            ok, cpu_err = self._spawn_once(server_binary, model_path, threads, 0, use_ngram_mod=True)
+            self._used_cpu_fallback = False
+            ok, err_text = self._spawn_once(server_binary, model_path, threads, gpu_layers, use_ngram_mod=True)
             if not ok:
-                low_cpu = (cpu_err or "").lower()
-                if any(m in low_cpu for m in _NGRAM_UNSUPPORTED_MARKERS):
-                    ok, cpu_err = self._spawn_once(server_binary, model_path, threads, 0, use_ngram_mod=False)
-            if ok:
-                self._used_cpu_fallback = True
-            else:
-                err_text = cpu_err or err_text
+                low = (err_text or "").lower()
+                if any(m in low for m in _NGRAM_UNSUPPORTED_MARKERS):
+                    ok, err_text = self._spawn_once(server_binary, model_path, threads, gpu_layers, use_ngram_mod=False)
 
-        if not ok:
-            low = (err_text or "").lower()
-            if any(m in low for m in _OOM_MARKERS):
-                raise TuxCatalogError("TUX-LOC-OOM", err_text[:260], provider="local_llm")
-            raise TuxCatalogError("TUX-LOC-UNAVAIL", err_text[:260], provider="local_llm")
+            # Q3.6 : Repli automatique Vulkan -> CPU (-ngl 0) si le démarrage GPU échoue
+            if not ok and gpu_layers > 0:
+                ok, cpu_err = self._spawn_once(server_binary, model_path, threads, 0, use_ngram_mod=True)
+                if not ok:
+                    low_cpu = (cpu_err or "").lower()
+                    if any(m in low_cpu for m in _NGRAM_UNSUPPORTED_MARKERS):
+                        ok, cpu_err = self._spawn_once(server_binary, model_path, threads, 0, use_ngram_mod=False)
+                if ok:
+                    self._used_cpu_fallback = True
+                else:
+                    err_text = cpu_err or err_text
 
-        return (self.base_url, self.token)
+            if not ok:
+                low = (err_text or "").lower()
+                if any(m in low for m in _OOM_MARKERS):
+                    raise TuxCatalogError("TUX-LOC-OOM", err_text[:260], provider="local_llm")
+                raise TuxCatalogError("TUX-LOC-UNAVAIL", err_text[:260], provider="local_llm")
+
+            return (self.base_url, self.token)
 
     @staticmethod
     def _terminate_proc(proc: Optional[subprocess.Popen[Any]], job: Optional[_Win32JobObject]) -> None:
@@ -752,6 +783,12 @@ class LocalLLMEngine:
         self.gpu_layers = max(0, int(gpu_layers))
         self.supports_no_think = bool(supports_no_think)
         self.enabled = bool(enabled)
+        self._loopback_transport: Optional[HTTPTransport] = None
+
+    def _get_loopback_transport(self) -> HTTPTransport:
+        if self._loopback_transport is None:
+            self._loopback_transport = HTTPTransport(http2=False, trust_env=False)
+        return self._loopback_transport
 
     def configure(
         self,
@@ -788,6 +825,8 @@ class LocalLLMEngine:
         mode_cfg: Any,
         system_prompt: str,
         timeout_s: Optional[float] = None,
+        *,
+        natural_style_cleanup: bool = True,
     ) -> CorrectionResult:
         if not self.is_available() or self.server_binary is None or self.model_path is None:
             raise TuxCatalogError(
@@ -805,7 +844,11 @@ class LocalLLMEngine:
             gpu_layers=self.gpu_layers,
         )
 
-        client = OpenAICompatibleEngine(api_key=token, base_url=base_url)
+        client = OpenAICompatibleEngine(
+            api_key=token,
+            base_url=base_url,
+            transport=self._get_loopback_transport(),
+        )
         extra_body: Optional[dict[str, Any]] = None
         if self.supports_no_think and str(getattr(mode_cfg, "name", "fast")) == "fast":
             extra_body = {"chat_template_kwargs": {"enable_thinking": False}}
@@ -820,6 +863,7 @@ class LocalLLMEngine:
                 key_index=0,
                 timeout_s=max(float(timeout_s or 60.0), 60.0),
                 ttft_timeout_s=20.0,
+                natural_style_cleanup=natural_style_cleanup,
                 extra_body=extra_body,
                 is_local_runtime=True,
             )
@@ -827,6 +871,9 @@ class LocalLLMEngine:
             res.engine_kind = "local_llm"
             if self.model_id:
                 res.model = self.model_id
+            if getattr(self.runtime, "_used_cpu_fallback", False):
+                cpu_note = "Repli CPU (accélération GPU indisponible)"
+                res.fallback_note = f"{cpu_note} — {res.fallback_note}" if res.fallback_note else cpu_note
             # Préserve les fins de ligne d'origine si l'utilisateur était en CRLF
             if "\r\n" in text and "\r\n" not in res.text:
                 res.text = res.text.replace("\n", "\r\n")
@@ -841,7 +888,58 @@ class LocalLLMEngine:
             self.runtime.mark_request_end()
 
     def stop(self) -> None:
+        if self._loopback_transport is not None:
+            try:
+                self._loopback_transport.close()
+            except Exception:
+                pass
+            self._loopback_transport = None
         self.runtime.stop()
+
+
+def get_local_ai_status_snapshot(
+    models_dir: Path,
+    *,
+    selected_model_id: str = "",
+    manifest: Optional[dict[str, Any]] = None,
+    is_running: bool = False,
+) -> dict[str, Any]:
+    """Calcule un instantané léger du statut IA locale sans lancer de runtime ni probe_hardware."""
+    target_dir = Path(models_dir).expanduser()
+    data = manifest if manifest is not None else load_models_manifest()
+    usage = get_storage_usage(target_dir)
+    gguf_dir = target_dir / "gguf"
+    gram_installed = is_grammalecte_installed(target_dir)
+    installed_ids: list[str] = []
+    installed_llms: list[str] = []
+    for m in get_manifest_models(manifest=data):
+        if m.get("engine_kind") == "classic_no_ai":
+            if gram_installed:
+                installed_ids.append(str(m.get("id", "")))
+            continue
+        fpath = gguf_dir / str(m.get("filename", ""))
+        if fpath.exists() and fpath.is_file():
+            mid = str(m.get("id", ""))
+            installed_ids.append(mid)
+            installed_llms.append(mid)
+
+    server_bin = find_llama_server_binary(target_dir)
+    active_local = ""
+    if server_bin is not None and installed_llms:
+        sel = (selected_model_id or "").strip().lower()
+        match = next((mid for mid in installed_llms if mid.lower() == sel), "") if sel else ""
+        active_local = match or installed_llms[0]
+
+    return {
+        "models_dir": str(target_dir),
+        "storage_used_bytes": usage["total_bytes"],
+        "storage_used_label": usage["total_label"],
+        "grammalecte_installed": gram_installed,
+        "llama_runtime_installed": server_bin is not None,
+        "llama_server_running": bool(is_running),
+        "installed_models": installed_ids,
+        "active_local_model": active_local,
+    }
 
 
 # ─── Façade haut niveau `LocalAIManager` ─────────────────────────────────────
@@ -1015,17 +1113,14 @@ class LocalAIManager:
         return freed
 
     def get_status_snapshot(self) -> dict[str, Any]:
-        usage = get_storage_usage(self.models_dir)
-        return {
-            "models_dir": str(self.models_dir),
-            "storage_used_bytes": usage["total_bytes"],
-            "storage_used_label": usage["total_label"],
-            "grammalecte_installed": is_grammalecte_installed(self.models_dir),
-            "llama_runtime_installed": find_llama_server_binary(self.models_dir) is not None,
-            "llama_server_running": self.runtime.is_running,
-            "installed_models": [m["id"] for m in self.get_installed_models()],
-            "active_local_model": self.local_llm.model_id if self.local_llm.is_available() else "",
-        }
+        snap = get_local_ai_status_snapshot(
+            self.models_dir,
+            selected_model_id=str(getattr(self.config, "local_selected_model_id", "") if self.config is not None else ""),
+            manifest=self.manifest,
+            is_running=self.runtime.is_running,
+        )
+        snap["active_local_model"] = self.local_llm.model_id if self.local_llm.is_available() else ""
+        return snap
 
     def stop(self) -> None:
-        self.runtime.stop()
+        self.local_llm.stop()

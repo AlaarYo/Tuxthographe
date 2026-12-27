@@ -496,6 +496,7 @@ class TelemetryManager:
         config: AppConfig,
         ops_module: object = None,
         hotkey_errors: Optional[list[str]] = None,
+        local_ai_manager: Any = None,
     ) -> dict[str, Any]:
         """Rassemble les infos système/config 100 % sanitisées pour le rapport debug."""
         plat_info: dict[str, Any] = {}
@@ -617,10 +618,16 @@ class TelemetryManager:
 
         local_ai_info: dict[str, Any] = {}
         try:
-            from tuxthographe.core.local_runtime import LocalAIManager
+            if local_ai_manager is not None:
+                local_ai_info = local_ai_manager.get_status_snapshot()
+            else:
+                from tuxthographe.core.local_runtime import get_local_ai_status_snapshot
 
-            mgr = LocalAIManager(config=config)
-            local_ai_info = mgr.get_status_snapshot()
+                models_dir = config.get_models_dir() if hasattr(config, "get_models_dir") else Path.home() / ".local" / "share" / "tuxthographe" / "models"
+                local_ai_info = get_local_ai_status_snapshot(
+                    models_dir=models_dir,
+                    selected_model_id=str(getattr(config, "local_selected_model_id", "")),
+                )
         except Exception as exc:
             local_ai_info = {"error": str(exc)[:160]}
 

@@ -781,6 +781,7 @@ class DebugReportsTab:
             config=self.controller.config,
             ops_module=self.controller._ops,
             hotkey_errors=self.controller.hotkey_errors,
+            local_ai_manager=getattr(self.controller, "local_ai", None),
         )
         plat = env.get("platform") or {}
         cfg = env.get("config") or {}

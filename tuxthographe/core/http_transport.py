@@ -117,9 +117,11 @@ class HTTPTransport:
         max_keepalive_connections: int = 12,
         max_connections: int = 24,
         keepalive_expiry: float = 60.0,
+        trust_env: bool = True,
     ) -> None:
         self._lock = threading.Lock()
         self._http2 = _HAS_H2 if http2 is None else (bool(http2) and _HAS_H2)
+        self._trust_env = bool(trust_env)
         self._limits = httpx.Limits(
             max_keepalive_connections=max_keepalive_connections,
             max_connections=max_connections,
@@ -144,6 +146,7 @@ class HTTPTransport:
                     http2=self._http2,
                     transport=transport,
                     follow_redirects=True,
+                    trust_env=self._trust_env,
                 )
             return self._client
 

@@ -69,7 +69,7 @@
                 $out/share/icons/hicolor/scalable/apps \
                 $out/share/icons/hicolor/256x256/apps
 
-              cp -r main.py models_manifest.json tuxthographe assets $out/share/tuxthographe/
+              cp -r main.py models_manifest.json CREDITS.md tuxthographe assets $out/share/tuxthographe/
 
               # Icônes Tux Professeur
               cp assets/tux_professor.svg $out/share/icons/hicolor/scalable/apps/tuxthographe.svg

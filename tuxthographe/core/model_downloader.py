@@ -304,9 +304,24 @@ class ModelDownloader:
                         raise ModelDownloadError(f"Erreur serveur HTTP {resp.status_code} lors du téléchargement.")
 
                     if resp.status_code == 206 and existing_offset > 0:
-                        resumed = True
-                        mode = "ab"
                         content_range = resp.headers.get("content-range", "")
+                        range_start: Optional[int] = None
+                        if content_range.lower().startswith("bytes ") and "-" in content_range:
+                            start_tok = content_range[6:].split("-", 1)[0].strip()
+                            if start_tok.isdigit():
+                                range_start = int(start_tok)
+                        if range_start is not None and range_start != existing_offset:
+                            if range_start == 0:
+                                mode = "wb"
+                                downloaded = 0
+                                resumed = False
+                            else:
+                                raise ModelDownloadError(
+                                    f"Offset de reprise incohérent renvoyé par le serveur ({range_start} != {existing_offset})."
+                                )
+                        else:
+                            resumed = True
+                            mode = "ab"
                         if "/" in content_range:
                             tail = content_range.rsplit("/", 1)[-1].strip()
                             if tail.isdigit():
@@ -314,7 +329,7 @@ class ModelDownloader:
                         elif not total_bytes:
                             cl = resp.headers.get("content-length", "")
                             if cl.isdigit():
-                                total_bytes = existing_offset + int(cl)
+                                total_bytes = (existing_offset if resumed else 0) + int(cl)
                     else:
                         # Serveur ne supporte pas Range -> repart proprement de 0
                         mode = "wb"
@@ -356,6 +371,11 @@ class ModelDownloader:
             raise
         except httpx.HTTPError as exc:
             raise ModelDownloadError(f"Coupure réseau pendant le téléchargement : {exc}") from exc
+
+        if total_bytes > 0 and downloaded < total_bytes:
+            raise ModelDownloadError(
+                f"Téléchargement incomplet ({downloaded}/{total_bytes} octets) — relancez pour reprendre."
+            )
 
         # 4. Vérification SHA-256 obligatoire si fournie
         if expected_hash:
@@ -458,6 +478,8 @@ def delete_local_models(models_dir: Path, target_relpath: Optional[str] = None) 
         return 0
     if target_relpath:
         target = (base / target_relpath).resolve()
+        if target == base:
+            raise ModelDownloadError("Chemin de suppression invalide (cible égale au dossier racine).")
         try:
             target.relative_to(base)
         except ValueError as exc:

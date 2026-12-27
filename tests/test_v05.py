@@ -1461,6 +1461,95 @@ class TestPalier2NaturalStyleAndTwoWays(unittest.TestCase):
         self.assertEqual(report["surgical"]["valid_rate_pct"], 100.0)
         self.assertLess(report["perf"]["avg_ms_per_item"], 5.0)
 
+    def test_p2_audit_edge_cases_think_crlf_dashes_code_and_config(self) -> None:
+        from tuxthographe.config import (
+            AppConfig,
+            CLASSIC_REFORMULATE_PROMPT,
+            DEFAULT_REFORMULATE_PROMPT,
+            render_system_prompt,
+        )
+        from tuxthographe.core.natural_style import (
+            clean_llm_typography,
+            detect_added_typographic_tics,
+            sanitize_style_examples,
+        )
+        from tuxthographe.core.surgical_patch import apply_surgical_patches, parse_surgical_patches
+
+        # Patch JSON avec préfixe <think>, wrapper <texte> et texte multi-lignes Windows CRLF
+        wrapped_raw = (
+            "<think>raisonnement interne</think>\n"
+            "<texte>\n"
+            "```json\n"
+            '[{"find": "bonjour\\nle monde", "replace": "Bonjour\\nle monde"}]\n'
+            "```\n"
+            "</texte>"
+        )
+        patches, err = parse_surgical_patches(wrapped_raw)
+        self.assertEqual(err, "")
+        assert patches is not None
+        crlf_src = "bonjour\r\nle monde\r\nFin."
+        res_crlf = apply_surgical_patches(crlf_src, patches)
+        self.assertTrue(res_crlf.ok)
+        self.assertEqual(res_crlf.text, "Bonjour\r\nle monde\r\nFin.")
+
+        # _normalize_em_dash en début/fin de ligne ne doit pas insérer de virgule parasite
+        orig_lines = "Ligne un.\nIncise.\nLigne trois."
+        cand_lines = "Ligne un.\n—Incise—\nLigne trois."
+        cleaned_lines = clean_llm_typography(orig_lines, cand_lines, enabled=True)
+        self.assertNotIn("—", cleaned_lines)
+        self.assertNotIn(", Incise", cleaned_lines)
+        self.assertNotIn("Incise,", cleaned_lines)
+
+        # Puce vide ignorée lors de l'aplatissement
+        cleaned_bullets = clean_llm_typography(
+            "A vérifier : le menu et les boutons.",
+            "A vérifier :\n- .\n- Le menu\n- Les boutons",
+            enabled=True,
+        )
+        self.assertNotIn(": ,", cleaned_bullets)
+        self.assertIn("le menu", cleaned_bullets.lower())
+        self.assertIn("les boutons", cleaned_bullets.lower())
+
+        # ** et — dans un bloc de code de l'original ne doivent pas désactiver le nettoyage en prose
+        orig_with_code = "Regarde `a ** b` et explique le point important."
+        cand_with_prose_bold = "Regarde `a ** b` et explique le **point important**."
+        self.assertIn("markdown_bold", detect_added_typographic_tics(orig_with_code, cand_with_prose_bold))
+        cleaned_code_prose = clean_llm_typography(orig_with_code, cand_with_prose_bold, enabled=True)
+        self.assertIn("`a ** b`", cleaned_code_prose)
+        self.assertNotIn("**point important**", cleaned_code_prose)
+
+        # Balise <texte> avec attributs/espaces nettoyée
+        san = sanitize_style_examples(["Salut < texte role='x' >toi</texte > merci."])
+        self.assertEqual(san, ["Salut toi merci."])
+
+        # Symétrie CLASSIC -> DEFAULT quand natural_style_enabled=True
+        cfg_cls = AppConfig(natural_style_enabled=True)
+        cfg_cls.reformulate_mode.system_prompt = CLASSIC_REFORMULATE_PROMPT
+        rendered = render_system_prompt(
+            cfg_cls.reformulate_mode,
+            cfg_cls.get_profile_by_id("default"),
+            [],
+            natural_style_enabled=True,
+        )
+        self.assertEqual(
+            rendered.splitlines()[0],
+            DEFAULT_REFORMULATE_PROMPT.splitlines()[0],
+        )
+
+        # Tolérance AppConfig.from_dict aux entiers invalides / bools / zéro
+        bad_cfg = AppConfig.from_dict(
+            {
+                "surgical_patch_min_chars": "abc",
+                "local_idle_unload_s": 0,
+                "battery_saver_threshold_pct": "oops",
+            }
+        )
+        self.assertEqual(bad_cfg.surgical_patch_min_chars, 200)
+        self.assertEqual(bad_cfg.local_idle_unload_s, 0)
+        self.assertEqual(bad_cfg.battery_saver_threshold_pct, 20)
+        neg_cfg = AppConfig.from_dict({"surgical_patch_min_chars": -10})
+        self.assertEqual(neg_cfg.surgical_patch_min_chars, 200)
+
 
 class TestPalier3LocalAIAndProbes(unittest.TestCase):
     """Tests autonomes Palier 3 : sondes matériel/réseau, Grammalecte, téléchargeur, llama-server & batterie."""
@@ -2263,6 +2352,264 @@ srv.serve_forever()
             empty_router.process_text("secret", low_cfg.fast_mode, "sys", low_cfg, exe_name="keepassxc.exe")
         self.assertEqual(ctx_blk.exception.code, "TUX-PRIV-BLOCK")
         self.assertEqual(cloud_calls["n"], 2)
+
+    def test_p3_audit_tar_symlinks_nmcli_fr_downloader_grammalecte_telemetry(self) -> None:
+        import hashlib
+        import http.server
+        import io
+        import tarfile
+        import tempfile
+        import threading
+        from pathlib import Path
+        from unittest.mock import MagicMock, patch
+
+        from tuxthographe.config import AppConfig, ModeConfig
+        from tuxthographe.core.local_runtime import (
+            LocalLLMEngine,
+            _extract_runtime_archive,
+        )
+        from tuxthographe.core.model_downloader import (
+            ModelDownloadError,
+            ModelDownloader,
+            delete_local_models,
+        )
+        from tuxthographe.core.network_probe import parse_nmcli_output
+        from tuxthographe.core.routing import HybridRouter
+        from tuxthographe.engines.grammalecte_engine import GrammalecteEngine, find_grammalecte_parent
+        from tuxthographe.llm_common import CorrectionResult
+        from tuxthographe.llm_factory import LLMEngineRegistry
+        from tuxthographe.telemetry import TelemetryManager
+
+        # 1. Extraction TAR : symlink relatif valide vs symlink absolu / ../ rejeté
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            good_tar = base / "good.tar.gz"
+            with tarfile.open(good_tar, "w:gz") as tf:
+                bin_bytes = b"#!/bin/sh\necho ok\n"
+                bi = tarfile.TarInfo("bin/llama-server")
+                bi.size = len(bin_bytes)
+                tf.addfile(bi, io.BytesIO(bin_bytes))
+
+                lib_bytes = b"LIBDATA"
+                li = tarfile.TarInfo("bin/libllama.so.0")
+                li.size = len(lib_bytes)
+                tf.addfile(li, io.BytesIO(lib_bytes))
+
+                si = tarfile.TarInfo("bin/libllama.so")
+                si.type = tarfile.SYMTYPE
+                si.linkname = "libllama.so.0"
+                tf.addfile(si)
+
+            try:
+                found_bin = _extract_runtime_archive(good_tar, base / "out_good", "llama-server")
+                self.assertTrue(found_bin.exists())
+                self.assertTrue((base / "out_good" / "bin" / "libllama.so").is_symlink())
+            except OSError as exc:
+                if getattr(exc, "winerror", None) != 1314:
+                    raise
+
+            for bad_name, bad_link in (("abs_tar", "/etc/passwd"), ("esc_tar", "../../outside")):
+                bad_tar = base / f"{bad_name}.tar.gz"
+                with tarfile.open(bad_tar, "w:gz") as tf:
+                    si = tarfile.TarInfo("bin/evil")
+                    si.type = tarfile.SYMTYPE
+                    si.linkname = bad_link
+                    tf.addfile(si)
+                with self.assertRaises(RuntimeError):
+                    _extract_runtime_archive(bad_tar, base / f"out_{bad_name}", "llama-server")
+
+        # 2. parse_nmcli_output avec sortie française
+        fr_met = parse_nmcli_output(
+            "GENERAL.METERED:oui (supposé)\nGENERAL.STATE:100 (connecté)\n",
+            "complet",
+        )
+        self.assertTrue(fr_met.online)
+        self.assertTrue(fr_met.metered)
+        self.assertEqual(fr_met.cost_type, "variable")
+        fr_off = parse_nmcli_output("", "aucun")
+        self.assertFalse(fr_off.online)
+
+        # 3. ModelDownloader : Content-Range incohérent + troncature silencieuse + delete "." refusé
+        full_data = b"ABCDEFGH" * 1024  # 8192 octets
+        mode = {"kind": "bad_range"}
+
+        class _EdgeHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, format, *args):
+                return
+
+            def do_GET(self):
+                if mode["kind"] == "bad_range":
+                    self.send_response(206)
+                    self.send_header("Content-Range", f"bytes 10-8191/{len(full_data)}")
+                    self.send_header("Content-Length", str(len(full_data) - 10))
+                    self.end_headers()
+                    self.wfile.write(full_data[10:])
+                    return
+                # Troncature silencieuse : annonce 8192 mais envoie 4000
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(full_data)))
+                self.end_headers()
+                self.wfile.write(full_data[:4000])
+                self.close_connection = True
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _EdgeHandler)
+        t = threading.Thread(target=srv.serve_forever, daemon=True)
+        t.start()
+        url = f"http://127.0.0.1:{srv.server_address[1]}/f.bin"
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                base = Path(td)
+                dl = ModelDownloader()
+                dest_bad = base / "bad_range.bin"
+                dest_bad.with_name("bad_range.bin.part").write_bytes(full_data[:100])
+                with self.assertRaises(ModelDownloadError):
+                    dl.download(url, dest_bad, expected_size_bytes=len(full_data))
+
+                mode["kind"] = "trunc"
+                dest_tr = base / "trunc.bin"
+                with self.assertRaises(ModelDownloadError):
+                    dl.download(
+                        url,
+                        dest_tr,
+                        expected_size_bytes=len(full_data),
+                        expected_sha256=hashlib.sha256(full_data).hexdigest(),
+                    )
+                self.assertTrue(dest_tr.with_name("trunc.bin.part").exists())
+
+                with self.assertRaises(ModelDownloadError):
+                    delete_local_models(base, target_relpath=".")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 4. Grammalecte : mot protégé dans erreur grammaticale multi-mots + sous-dossier versionné
+        class _MultiWordChecker:
+            oSpellChecker = None
+
+            def getParagraphErrors(self, s: str, bSpellSugg: bool = True):
+                idx = s.find("le Tuxthographe arrive")
+                gram = (
+                    [{"nStart": idx, "nEnd": idx + len("le Tuxthographe arrive"), "aSuggestions": ["la machine arrive"]}]
+                    if idx >= 0
+                    else []
+                )
+                return (gram, [])
+
+        g_eng = GrammalecteEngine(checker=_MultiWordChecker())
+        g_res = g_eng.process_text(
+            "Demain le Tuxthographe arrive.",
+            personal_dictionary=["Tuxthographe"],
+        )
+        self.assertIn("Tuxthographe", g_res.text)
+
+        with tempfile.TemporaryDirectory() as td:
+            sub = Path(td) / "Grammalecte-fr-v2.3.0" / "grammalecte"
+            sub.mkdir(parents=True)
+            (sub / "__init__.py").write_text("# stub\n", encoding="utf-8")
+            self.assertEqual(find_grammalecte_parent(Path(td)), Path(td) / "Grammalecte-fr-v2.3.0")
+
+        # 5. LocalLLMEngine : note CPU fallback + propagation natural_style_cleanup=False
+        captured_cleanup: list[bool] = []
+
+        class _FakeRuntime:
+            _used_cpu_fallback = True
+
+            def ensure_started(self, *a, **kw):
+                return ("http://127.0.0.1:12345/v1", "tok")
+
+            def mark_request_start(self):
+                return
+
+            def mark_request_end(self):
+                return
+
+            def stop(self):
+                return
+
+        def _fake_single_attempt(self_eng, text, mode_cfg, sys_p, **kw):
+            captured_cleanup.append(kw.get("natural_style_cleanup", True))
+            from tuxthographe.core.routing import AttemptMetric
+
+            return (
+                CorrectionResult(text="OK", model="m", latency_ms=5, provider="openai_compatible"),
+                AttemptMetric(provider="openai_compatible", model="m", outcome="success"),
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            b = Path(td) / "llama-server"
+            b.write_bytes(b"bin")
+            m = Path(td) / "model.gguf"
+            m.write_bytes(b"gguf")
+            llm_eng = LocalLLMEngine(runtime=_FakeRuntime(), server_binary=b, model_path=m, model_id="qwen3-test")
+            with patch("tuxthographe.engines.openai_compat.OpenAICompatibleEngine.process_single_attempt", _fake_single_attempt):
+                out_llm = llm_eng.process_text(
+                    "bonjour",
+                    ModeConfig(name="fast", label="Rapide", hotkey="Ctrl+Shift+Space", model="qwen3-test"),
+                    "sys",
+                    natural_style_cleanup=False,
+                )
+            self.assertEqual(captured_cleanup, [False])
+            self.assertIn("Repli CPU", out_llm.fallback_note)
+            llm_eng.stop()
+
+        # 6. HybridRouter : batterie avec Grammalecte seul -> pas de fausse note "IA locale mise en pause"
+        class _FakeGramOnly:
+            provider_id = "grammalecte"
+            engine_kind = "classic_no_ai"
+
+            def is_available(self):
+                return True
+
+            def process_text(self, text, mode_cfg, sys_p, timeout_s=None, **kw):
+                return CorrectionResult(text="G", model="grammalecte-fr-2.3", latency_ms=1, provider="grammalecte", engine_kind="classic_no_ai")
+
+        class _FakeCloudMin:
+            provider_id = "gemini"
+
+            def set_api_key(self, _k: str) -> None:
+                return
+
+            def process_single_attempt(self, text, mode_cfg, sys_p, **kw):
+                from tuxthographe.core.routing import AttemptMetric
+
+                return (
+                    CorrectionResult(text="C", model="gem", latency_ms=1, provider="gemini"),
+                    AttemptMetric(provider="gemini", model="gem", outcome="success"),
+                )
+
+        g_cfg = AppConfig(
+            active_provider="gemini",
+            routing_policy="local_first",
+            battery_saver_enabled=True,
+            battery_saver_os_only=True,
+            battery_saver_fallback="cloud",
+        )
+        g_cfg.set_provider_api_keys("gemini", ["AIzaTestBatKey1234567"])
+        g_router = HybridRouter(
+            registry=LLMEngineRegistry(g_cfg, gemini_engine=_FakeCloudMin()),  # type: ignore[arg-type]
+            local_engines={"grammalecte": _FakeGramOnly()},
+            battery_probe=lambda: {"present": True, "percent": 15, "plugged": False, "power_saver": True},
+        )
+        r_g = g_router.process_text("salut", g_cfg.fast_mode, "sys", g_cfg)
+        self.assertEqual(r_g.provider, "grammalecte")
+        self.assertNotIn("ia locale mise en pause", r_g.fallback_note.lower())
+
+        # 7. Telemetry : réutilise local_ai_manager sans second probe_hardware
+        fake_mgr = MagicMock()
+        fake_mgr.get_status_snapshot.return_value = {
+            "models_dir": "C:/models",
+            "storage_used_bytes": 0,
+            "storage_used_label": "0 o",
+            "grammalecte_installed": False,
+            "llama_runtime_installed": True,
+            "llama_server_running": True,
+            "installed_models": ["qwen3-1.7b-q4km"],
+            "active_local_model": "qwen3-1.7b-q4km",
+        }
+        tm = TelemetryManager(persist=False)
+        snap = tm.collect_environment_snapshot(config=g_cfg, local_ai_manager=fake_mgr)
+        self.assertTrue(snap["local_ai"]["llama_server_running"])
+        fake_mgr.get_status_snapshot.assert_called_once()
 
 
 if __name__ == "__main__":

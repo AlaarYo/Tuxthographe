@@ -236,8 +236,9 @@ def _strip_wrapping_quotes_if_added(orig_text: str, candidate: str) -> str:
     return candidate
 
 
-def _flatten_unrequested_bullets(orig_text: str, candidate: str) -> str:
-    orig_lines = orig_text.splitlines()
+def _flatten_unrequested_bullets(orig_text: str, candidate: str, *, orig_check_text: str | None = None) -> str:
+    check_src = orig_text if orig_check_text is None else orig_check_text
+    orig_lines = check_src.splitlines()
     if any(_LIST_LINE_RE.match(ln) for ln in orig_lines):
         return candidate
     lines = candidate.splitlines()
@@ -267,11 +268,15 @@ def _flatten_unrequested_bullets(orig_text: str, candidate: str) -> str:
             if idx < first_b:
                 intro_parts.append(s)
             elif idx in bullet_indices:
-                bullet_parts.append(s.rstrip(".;,"))
+                cleaned_item = s.rstrip(".;,").strip()
+                if cleaned_item:
+                    bullet_parts.append(cleaned_item)
             elif idx > last_b:
                 outro_parts.append(s)
             else:
-                bullet_parts.append(s.rstrip(".;,"))
+                cleaned_item = s.rstrip(".;,").strip()
+                if cleaned_item:
+                    bullet_parts.append(cleaned_item)
         joined_bullets = ", ".join(p[0].lower() + p[1:] if len(p) > 1 and p[0].isupper() and not p[:2].isupper() else p for p in bullet_parts)
         pieces: list[str] = []
         if intro_parts:
@@ -301,10 +306,10 @@ def _normalize_em_dash(text: str) -> str:
         end = match.end()
         prev_ch = out[start - 1] if start > 0 else ""
         next_ch = out[end] if end < len(out) else ""
-        prefix = "" if (not prev_ch or prev_ch in ",;:([") else ", "
+        prefix = "" if (not prev_ch or prev_ch in "\r\n,;:([") else ", "
         if prev_ch in (" ", "\t"):
             prefix = ", "
-        suffix = "" if (not next_ch or next_ch in ".,;:!?)]") else ", "
+        suffix = "" if (not next_ch or next_ch in "\r\n.,;:!?)]") else ", "
         return f"{prefix}{inner}{suffix}"
 
     out = _EM_DASH_PAIR_RE.sub(_pair_repl, out)
@@ -334,6 +339,7 @@ def clean_llm_typography(
         return candidate_text
 
     orig = original_text or ""
+    orig_noprot, _ = _protect_spans(orig)
     out = candidate_text
 
     # 1. Guillemets enveloppants parasites (exécuté avant masquage pour préserver les sentinelles)
@@ -343,13 +349,13 @@ def clean_llm_typography(
     out, placeholders = _protect_spans(out)
 
     # 2. Titres Markdown non demandés (ne touche jamais aux #hashtags)
-    if not _MD_HEADING_LINE_RE.search(orig):
+    if not _MD_HEADING_LINE_RE.search(orig_noprot):
         out = _MD_HEADING_LINE_RE.sub("", out)
 
     # 3. Gras Markdown non demandé
-    if "**" not in orig and "**" in out:
+    if "**" not in orig_noprot and "**" in out:
         out = _MD_BOLD_STAR_RE.sub(r"\1", out)
-    if "__" not in orig and "__" in out:
+    if "__" not in orig_noprot and "__" in out:
         def _unwrap_double_under(match: re.Match[str]) -> str:
             inner = match.group(1)
             # Préserve les identifiants techniques sans espace (__init__, __main__)
@@ -358,16 +364,16 @@ def clean_llm_typography(
         out = _MD_BOLD_UNDER_RE.sub(_unwrap_double_under, out)
 
     # 4. Listes à puces non demandées
-    out = _flatten_unrequested_bullets(orig, out)
+    out = _flatten_unrequested_bullets(orig, out, orig_check_text=orig_noprot)
 
     # 5. Tirets cadratins — et demi-cadratins espacés – absents de l'original
-    if "—" not in orig and "—" in out:
+    if "—" not in orig_noprot and "—" in out:
         out = _normalize_em_dash(out)
-    if "–" not in orig and "–" in out:
+    if "–" not in orig_noprot and "–" in out:
         out = _EN_DASH_SPACED_RE.sub(", ", out)
 
     # 6. Apostrophe typographique ’ -> ' uniquement si explicitement demandé (conservée par défaut selon Q2.6)
-    if normalize_apostrophes and "'" in orig and "’" not in orig and "’" in out:
+    if normalize_apostrophes and "'" in orig_noprot and "’" not in orig_noprot and "’" in out:
         out = out.replace("’", "'")
 
     # 7. Micro-nettoyage ponctuation/espaces intra-ligne
@@ -385,17 +391,18 @@ def detect_added_typographic_tics(original_text: str, output_text: str) -> list[
     out = output_text or ""
     if not out:
         return []
+    orig_noprot, _ = _protect_spans(orig)
     out_noprot, _ = _protect_spans(out)
     tics: list[str] = []
-    if "—" not in orig and "—" in out_noprot:
+    if "—" not in orig_noprot and "—" in out_noprot:
         tics.append("em_dash")
-    if "–" not in orig and _EN_DASH_SPACED_RE.search(out_noprot):
+    if "–" not in orig_noprot and _EN_DASH_SPACED_RE.search(out_noprot):
         tics.append("en_dash_spaced")
-    if "**" not in orig and _MD_BOLD_STAR_RE.search(out_noprot):
+    if "**" not in orig_noprot and _MD_BOLD_STAR_RE.search(out_noprot):
         tics.append("markdown_bold")
-    if not _MD_HEADING_LINE_RE.search(orig) and _MD_HEADING_LINE_RE.search(out_noprot):
+    if not _MD_HEADING_LINE_RE.search(orig_noprot) and _MD_HEADING_LINE_RE.search(out_noprot):
         tics.append("markdown_heading")
-    orig_has_list = any(_LIST_LINE_RE.match(ln) for ln in orig.splitlines())
+    orig_has_list = any(_LIST_LINE_RE.match(ln) for ln in orig_noprot.splitlines())
     if not orig_has_list and sum(1 for ln in out_noprot.splitlines() if _BULLET_LINE_RE.match(ln)) >= 2:
         tics.append("unrequested_bullets")
     return tics
@@ -535,7 +542,7 @@ def analyze_style_metrics(original_text: str, output_text: str) -> StyleMetrics:
 
 # ─── Voie B : Empreinte de mon style (Few-Shot personnel 3–5 exemples) ──────
 
-_XML_TEXT_TAG_RE = re.compile(r"</?texte>", re.IGNORECASE)
+_XML_TEXT_TAG_RE = re.compile(r"</?\s*texte\b[^>]*>", re.IGNORECASE)
 
 
 def sanitize_style_examples(
