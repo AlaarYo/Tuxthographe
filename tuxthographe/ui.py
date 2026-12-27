@@ -320,18 +320,36 @@ class TuxthographeApp:
             self._show_hotkey_warning(hk_errors)
 
         self.root.after(50, self._poll_queue)
+        if self._crash_guard is not None and hasattr(self._crash_guard, "load_pending_crash"):
+            self.root.after(700, self._check_pending_crash_subtle)
         if self.config.auto_check_updates and getattr(self.controller, "_is_real_ops", False):
             checker = GitHubUpdateChecker(
-                interval_hours=int(getattr(self.config, "update_check_interval_hours", 12)),
+                interval_hours=int(getattr(self.config, "update_check_interval_hours", 0)),
                 network_probe=getattr(self.controller, "network_probe", None),
             )
             checker.schedule_startup_check(
                 delay_s=5.0,
                 current_version=__version__,
                 ignored_version=str(getattr(self.config, "ignored_update_version", "") or ""),
+                allow_prerelease=bool(getattr(self.config, "include_prerelease_updates", False)),
                 on_result=lambda res: self.ui_queue.put(("update_available", res)) if res.update_available else None,
                 cancel_event=self._update_cancel_event,
             )
+
+    def _check_pending_crash_subtle(self) -> None:
+        """Notification discrète (sans modale bloquante) si un crash récent est enregistré."""
+        if self._destroyed or self._crash_guard is None:
+            return
+        try:
+            pending = self._crash_guard.load_pending_crash()
+        except Exception:
+            return
+        if not pending:
+            return
+        msg = "Une erreur inattendue a été enregistrée lors de la dernière session (rapport anonyme prêt)."
+        self._set_status(msg, "warning")
+        if self.config.show_toast:
+            self.toast.show(msg, "warning", 5000)
 
     # ─── Utilitaires style & dirty tracking ──────────────────────────────────
 
@@ -2989,18 +3007,6 @@ class TuxthographeApp:
         except queue.Empty:
             pass
         self.root.after(50, self._poll_queue)
-        if self.config.auto_check_updates and getattr(self.controller, "_is_real_ops", False):
-            checker = GitHubUpdateChecker(
-                interval_hours=int(getattr(self.config, "update_check_interval_hours", 12)),
-                network_probe=getattr(self.controller, "network_probe", None),
-            )
-            checker.schedule_startup_check(
-                delay_s=5.0,
-                current_version=__version__,
-                ignored_version=str(getattr(self.config, "ignored_update_version", "") or ""),
-                on_result=lambda res: self.ui_queue.put(("update_available", res)) if res.update_available else None,
-                cancel_event=self._update_cancel_event,
-            )
 
     def _handle_ui_event(self, kind: str, payload: object) -> None:
         if kind == "toast" and isinstance(payload, tuple):

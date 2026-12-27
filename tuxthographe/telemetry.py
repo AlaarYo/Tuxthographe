@@ -591,7 +591,8 @@ class TelemetryManager:
             "battery_saver_fallback": str(getattr(config, "battery_saver_fallback", "cloud")),
             "allow_metered_downloads": bool(getattr(config, "allow_metered_downloads", False)),
             "auto_check_updates": bool(getattr(config, "auto_check_updates", True)),
-            "update_check_interval_hours": int(getattr(config, "update_check_interval_hours", 12)),
+            "update_check_interval_hours": int(getattr(config, "update_check_interval_hours", 0)),
+            "include_prerelease_updates": bool(getattr(config, "include_prerelease_updates", False)),
             "bug_report_worker_configured": bool(
                 str(getattr(config, "bug_report_worker_url", "") or "").strip()
                 or os.environ.get("TUXTHOGRAPHE_REPORTS_URL", "").strip()

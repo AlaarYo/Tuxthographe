@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import platform as py_platform
 import sys
-import urllib.parse
 from dataclasses import dataclass
 from typing import Any, Iterable, Optional
 
@@ -14,40 +13,8 @@ from tuxthographe.core.bug_reporter import sanitize_crash_text
 from tuxthographe.core.error_catalog import ERROR_CATALOG, get_error_descriptor
 
 AI_DOC_RAW_URL = "https://raw.githubusercontent.com/AlaarYo/Tuxthographe/main/docs/AIDE_IA.md"
-MAX_PREFILL_URL_LEN = 1800
-
-AI_ASSISTANTS: dict[str, dict[str, Any]] = {
-    "chatgpt": {
-        "label": "ChatGPT",
-        "base_url": "https://chatgpt.com/",
-        "supports_prefill": True,
-        "query_param": "q",
-    },
-    "perplexity": {
-        "label": "Perplexity",
-        "base_url": "https://www.perplexity.ai/search",
-        "supports_prefill": True,
-        "query_param": "q",
-    },
-    "gemini": {
-        "label": "Gemini",
-        "base_url": "https://gemini.google.com/app",
-        "supports_prefill": False,
-        "query_param": "",
-    },
-    "claude": {
-        "label": "Claude",
-        "base_url": "https://claude.ai/new",
-        "supports_prefill": False,
-        "query_param": "",
-    },
-    "other": {
-        "label": "Copier pour une autre IA",
-        "base_url": "",
-        "supports_prefill": False,
-        "query_param": "",
-    },
-}
+AI_HELP_DESKTOP_MODE = "copy_only"
+AI_HELP_ANDROID_MODE = "share_sheet"
 
 _PROVIDER_LABELS = {
     "gemini": "Google Gemini",
@@ -92,14 +59,10 @@ class AIHelpContext:
 
 
 @dataclass(frozen=True)
-class AILaunchAction:
-    """Action prête pour ouvrir un assistant IA externe ou guider le copier-coller."""
+class AICopyAction:
+    """Action Desktop : copie le prompt seul dans le presse-papier (aucun lien vers un site d'IA)."""
 
-    assistant_id: str
-    label: str
-    url: str
     clipboard_text: str
-    prefilled_in_url: bool
     user_instruction_fr: str
 
 
@@ -223,50 +186,11 @@ def build_ai_help_prompt(
     return sanitize_crash_text("\n".join(lines), secrets_tuple)
 
 
-def build_ai_launch_action(assistant_id: str, prompt: str) -> AILaunchAction:
-    """Prépare l'URL de lancement (pré-remplie si supporté) et l'instruction de copie."""
-    aid = (assistant_id or "other").strip().lower()
-    if aid not in AI_ASSISTANTS:
-        aid = "other"
-    meta = AI_ASSISTANTS[aid]
-    label = str(meta["label"])
-    base_url = str(meta["base_url"])
-    supports_prefill = bool(meta["supports_prefill"])
-
-    if aid == "other" or not base_url:
-        return AILaunchAction(
-            assistant_id="other",
-            label=label,
-            url="",
-            clipboard_text=prompt,
-            prefilled_in_url=False,
-            user_instruction_fr="Le message d'aide est copié. Ouvrez votre IA habituelle, puis faites Coller et Envoyer.",
-        )
-
-    if supports_prefill:
-        q_param = str(meta["query_param"])
-        candidate = f"{base_url}?{q_param}={urllib.parse.quote(prompt)}"
-        if len(candidate) > MAX_PREFILL_URL_LEN:
-            # Tronque proprement le paramètre URL tout en gardant le prompt complet dans le presse-papier
-            budget = MAX_PREFILL_URL_LEN - len(base_url) - 20
-            short_prompt = prompt
-            while short_prompt and len(urllib.parse.quote(short_prompt)) > budget:
-                short_prompt = short_prompt[: max(0, len(short_prompt) - 40)]
-            candidate = f"{base_url}?{q_param}={urllib.parse.quote(short_prompt.rstrip() + '...')}"
-        return AILaunchAction(
-            assistant_id=aid,
-            label=label,
-            url=candidate,
-            clipboard_text=prompt,
-            prefilled_in_url=True,
-            user_instruction_fr=f"{label} s'ouvre avec votre question pré-remplie (et elle est aussi copiée par sécurité). Il suffit d'appuyer sur Envoyer.",
-        )
-
-    return AILaunchAction(
-        assistant_id=aid,
-        label=label,
-        url=base_url,
+def build_desktop_ai_help_action(prompt: str) -> AICopyAction:
+    """Prépare la copie directe du prompt d'aide sur PC (sans ouvrir de site d'IA externe)."""
+    return AICopyAction(
         clipboard_text=prompt,
-        prefilled_in_url=False,
-        user_instruction_fr=f"Votre message est copié dans le presse-papier. Dans {label}, faites Coller puis Envoyer.",
+        user_instruction_fr=(
+            "Le message d'aide est copié ! Ouvrez l'IA de votre choix, faites Coller (Ctrl+V) puis Envoyer."
+        ),
     )

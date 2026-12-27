@@ -617,10 +617,10 @@ class AppConfig:
     battery_saver_fallback: str = "cloud"
     allow_metered_downloads: bool = False
     auto_check_updates: bool = True
-    update_check_interval_hours: int = 12
+    update_check_interval_hours: int = 0
+    include_prerelease_updates: bool = False
     ignored_update_version: str = ""
     bug_report_worker_url: str = ""
-    ai_help_preferred_assistant: str = "chooser"
     personal_dictionary: list[str] = field(default_factory=lambda: ["Tuxthographe"])
     profiles: list[ContextProfile] = field(default_factory=default_profiles)
     profiles_schema_version: int = PROFILES_SCHEMA_VERSION
@@ -679,14 +679,12 @@ class AppConfig:
         if self.battery_saver_fallback not in {"cloud", "grammalecte"}:
             self.battery_saver_fallback = "cloud"
         try:
-            self.update_check_interval_hours = max(1, min(168, int(self.update_check_interval_hours)))
+            self.update_check_interval_hours = max(0, min(168, int(self.update_check_interval_hours)))
         except (TypeError, ValueError):
-            self.update_check_interval_hours = 12
+            self.update_check_interval_hours = 0
+        self.include_prerelease_updates = bool(self.include_prerelease_updates)
         self.ignored_update_version = str(self.ignored_update_version or "").strip()
         self.bug_report_worker_url = str(self.bug_report_worker_url or "").strip()
-        self.ai_help_preferred_assistant = str(self.ai_help_preferred_assistant or "chooser").strip().lower()
-        if self.ai_help_preferred_assistant not in {"chooser", "chatgpt", "gemini", "claude", "perplexity"}:
-            self.ai_help_preferred_assistant = "chooser"
         self.provider_fallback_order = _normalize_fallback_order(self.provider_fallback_order)
         self.privacy_blacklist_apps = _clean_token_list(
             self.privacy_blacklist_apps, DEFAULT_PRIVACY_BLACKLIST_APPS
@@ -1157,10 +1155,10 @@ class AppConfig:
             battery_saver_fallback=str(data.get("battery_saver_fallback", "cloud") or "cloud").strip().lower(),
             allow_metered_downloads=bool(data.get("allow_metered_downloads", False)),
             auto_check_updates=bool(data.get("auto_check_updates", True)),
-            update_check_interval_hours=_safe_int(data.get("update_check_interval_hours", 12), 12),
+            update_check_interval_hours=_safe_int(data.get("update_check_interval_hours", 0), 0),
+            include_prerelease_updates=bool(data.get("include_prerelease_updates", False)),
             ignored_update_version=str(data.get("ignored_update_version", "") or "").strip(),
             bug_report_worker_url=str(data.get("bug_report_worker_url", "") or "").strip(),
-            ai_help_preferred_assistant=str(data.get("ai_help_preferred_assistant", "chooser") or "chooser").strip().lower(),
             personal_dictionary=dictionary,
             profiles=profiles,
             profiles_schema_version=PROFILES_SCHEMA_VERSION,
@@ -1283,7 +1281,7 @@ def import_portable_config(current: AppConfig, raw_data: dict[str, Any]) -> tupl
         "allow_metered_downloads",
         "auto_check_updates",
         "update_check_interval_hours",
-        "ai_help_preferred_assistant",
+        "include_prerelease_updates",
         "personal_dictionary",
         "profiles",
         "profiles_schema_version",

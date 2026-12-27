@@ -281,7 +281,8 @@ class GitHubUpdateChecker:
         repo: str = DEFAULT_GITHUB_REPO,
         api_base_url: str = DEFAULT_GITHUB_API_BASE,
         cache_path: Optional[Path] = None,
-        interval_hours: int = 12,
+        interval_hours: int = 0,
+        min_recheck_seconds: float = 300.0,
         timeout_s: float = 4.0,
         transport: Optional[httpx.BaseTransport] = None,
         network_probe: Optional[NetworkProbe] = None,
@@ -289,7 +290,8 @@ class GitHubUpdateChecker:
         self.repo = repo.strip().strip("/")
         self.api_base_url = api_base_url.rstrip("/")
         self.cache_path = cache_path or get_update_cache_path()
-        self.interval_hours = max(1, min(168, int(interval_hours)))
+        self.interval_hours = max(0, min(168, int(interval_hours)))
+        self.min_recheck_seconds = max(0.0, float(min_recheck_seconds))
         self.timeout_s = max(1.0, float(timeout_s))
         self._transport = transport
         self._network_probe = network_probe
@@ -378,9 +380,12 @@ class GitHubUpdateChecker:
         last_checked = float(cache.get("last_checked_ts") or 0.0)
         cached_etag = str(cache.get("etag") or "").strip()
 
-        # 1. Cache frais (< interval_hours)
+        # 1. Cache frais (< interval_hours, ou garde anti-rafale min_recheck_seconds si 0)
+        effective_cooldown_s = (
+            self.interval_hours * 3600.0 if self.interval_hours > 0 else self.min_recheck_seconds
+        )
         if not force and cached_release and last_checked > 0:
-            if (now - last_checked) < self.interval_hours * 3600:
+            if (now - last_checked) < effective_cooldown_s:
                 return self._build_result_from_release(
                     cached_release,
                     current_version=current_version,
@@ -462,11 +467,18 @@ class GitHubUpdateChecker:
         if isinstance(payload, dict):
             release_obj = payload
         elif isinstance(payload, list):
+            best_sv: Optional[SemVer] = None
             for entry in payload:
-                if isinstance(entry, dict) and not entry.get("draft"):
-                    if allow_prerelease or not entry.get("prerelease"):
-                        release_obj = entry
-                        break
+                if not isinstance(entry, dict) or entry.get("draft"):
+                    continue
+                if not allow_prerelease and entry.get("prerelease"):
+                    continue
+                entry_sv = parse_semver(str(entry.get("tag_name") or ""))
+                if entry_sv is None:
+                    continue
+                if best_sv is None or entry_sv > best_sv:
+                    best_sv = entry_sv
+                    release_obj = entry
         if release_obj is None:
             return UpdateCheckResult(
                 status="silent_error",
@@ -497,6 +509,7 @@ class GitHubUpdateChecker:
         delay_s: float = 5.0,
         current_version: str = __version__,
         ignored_version: str = "",
+        allow_prerelease: bool = False,
         on_result: Optional[Callable[[UpdateCheckResult], None]] = None,
         cancel_event: Optional[threading.Event] = None,
     ) -> threading.Thread:
@@ -511,6 +524,7 @@ class GitHubUpdateChecker:
             res = self.check_for_update(
                 current_version=current_version,
                 ignored_version=ignored_version,
+                allow_prerelease=allow_prerelease,
             )
             if on_result is not None:
                 try:

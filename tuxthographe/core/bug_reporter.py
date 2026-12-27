@@ -228,7 +228,6 @@ def build_v2_report_payload(
     env_snapshot: Optional[dict[str, Any]] = None,
     trace_dict: Optional[dict[str, Any]] = None,
     trigger_source: str = "feedback",
-    reporter_contact: str = "",
     simple_mode: bool = True,
     keys_in_cooldown: int = 0,
     extra_secrets: Iterable[str] = (),
@@ -409,10 +408,6 @@ def build_v2_report_payload(
         "log_tail": clean_logs,
     }
 
-    contact_clean = sanitize_crash_text((reporter_contact or "").strip(), secrets_tuple)[:120]
-    if contact_clean:
-        payload["reporter_contact"] = contact_clean
-
     sanitized = _sanitize_tree(payload, secrets_tuple)
     return enforce_payload_size_limit(sanitized, MAX_REPORT_BYTES)
 
@@ -435,14 +430,12 @@ def format_readable_preview(payload: dict[str, Any]) -> str:
         lines.append(f"Application : {inc['target_app']} (profil : {inc.get('profile_id') or '-'})")
     if routing.get("final_model"):
         lines.append(f"Moteur : {routing.get('final_provider', '?')} / {routing['final_model']}")
-    if payload.get("reporter_contact"):
-        lines.append(f"Contact (optionnel) : {payload['reporter_contact']}")
     lines += [
         "",
         "Résumé :",
         str(payload.get("summary") or "(vide)"),
         "",
-        "Confidentialité : aucune clé API, aucun texte rédigé, aucun mot de passe ni nom d'utilisateur n'est inclus.",
+        "Confidentialité (100 % anonyme) : aucun prénom, aucun contact, aucune clé API, aucun texte rédigé ni nom d'utilisateur n'est inclus.",
     ]
     return "\n".join(lines)
 

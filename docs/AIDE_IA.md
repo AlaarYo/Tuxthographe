@@ -95,4 +95,5 @@ Règles pratiques :
 ## 8. Mises à jour et signalement de bug
 
 - Tuxthographe vérifie discrètement les nouvelles versions au démarrage (sans rien installer sans votre accord). Vous pouvez choisir *Mettre à jour*, *Plus tard* ou *Ignorer cette version*.
-- En cas de problème, **Signaler un bug** envoie un rapport technique nettoyé (sans vos clés ni vos textes rédigés). Sans internet, vous pouvez copier le rapport ou l'enregistrer en fichier.
+- En cas de problème, **Signaler un bug** envoie un rapport technique nettoyé et 100 % anonyme (sans prénom, sans clé ni texte rédigé). Sans internet, vous pouvez copier le rapport ou l'enregistrer en fichier.
+- Le bouton **Aide (mon IA)** copie simplement un message d'aide prêt à coller dans l'IA de votre choix sur ordinateur (et propose d'ouvrir l'une des applications IA installées sur Android).

@@ -2753,6 +2753,44 @@ class TestPalier4Updater(unittest.TestCase):
             self.assertEqual(r7.error_detail, "offline")
             self.assertEqual(len(calls), prev_calls)
 
+            # 7. Q4.3 : interval_hours=0 (à chaque ouverture) avec garde anti-rafale min_recheck_seconds=300
+            mode["kind"] = "ok_200"
+            c_every = GitHubUpdateChecker(
+                cache_path=Path(tmp) / "every_cache.json",
+                interval_hours=0,
+                min_recheck_seconds=300.0,
+                transport=transport,
+            )
+            c0 = len(calls)
+            re1 = c_every.check_for_update(current_version="0.5.0-dev", now_ts=1000.0)
+            self.assertFalse(re1.from_cache)
+            self.assertEqual(len(calls), c0 + 1)
+            re2 = c_every.check_for_update(current_version="0.5.0-dev", now_ts=1060.0)
+            self.assertTrue(re2.from_cache)
+            self.assertEqual(len(calls), c0 + 1)
+            mode["kind"] = "not_modified"
+            re3 = c_every.check_for_update(current_version="0.5.0-dev", now_ts=1400.0)
+            self.assertEqual(len(calls), c0 + 2)
+            self.assertEqual(calls[-1]["if_none_match"], '"etag-v060"')
+            self.assertTrue(re3.from_cache)
+
+            # 8. Q4.5 : allow_prerelease sélectionne la pré-release SemVer la plus élevée
+            pre_list = [
+                {"tag_name": "v0.6.0-beta.1", "prerelease": True, "draft": False, "assets": []},
+                {"tag_name": "v0.6.0-beta.2", "prerelease": True, "draft": False, "assets": []},
+                {"tag_name": "v0.5.0", "prerelease": False, "draft": False, "assets": []},
+                {"tag_name": "v9.0.0", "prerelease": False, "draft": True, "assets": []},
+            ]
+            c_pre = GitHubUpdateChecker(
+                cache_path=Path(tmp) / "pre_cache.json",
+                interval_hours=0,
+                transport=httpx.MockTransport(lambda req: httpx.Response(200, json=pre_list)),
+            )
+            r_stable = c_pre.check_for_update(current_version="0.5.0-dev", allow_prerelease=False, force=True)
+            self.assertEqual(r_stable.latest_version, "0.5.0")
+            r_beta = c_pre.check_for_update(current_version="0.5.0-dev", allow_prerelease=True, force=True)
+            self.assertEqual(r_beta.latest_version, "0.6.0-beta.2")
+
     def test_download_verified_update_sha256_and_metered_guard(self) -> None:
         import hashlib
         import tempfile
@@ -2961,9 +2999,11 @@ class TestPalier4CrashGuardAndBugReporter(unittest.TestCase):
             area="llm-routing",
             error_code="TUX-API-503",
             summary="Bascule lente sur serveur saturé",
-            reporter_contact="Maman (test)",
         )
-        self.assertIn("Confidentialité", format_readable_preview(payload))
+        # Q4.1 : rapport 100 % anonyme (aucun champ contact/prénom)
+        self.assertNotIn("reporter_contact", payload)
+        preview = format_readable_preview(payload)
+        self.assertIn("100 % anonyme", preview)
 
         # 1. Succès 201
         r_ok = client.send_report(payload)
@@ -3148,13 +3188,21 @@ class TestPalier4AIHelpAndPackaging(unittest.TestCase):
         from tuxthographe.config import AppConfig
         from tuxthographe.core.ai_help import (
             AI_DOC_RAW_URL,
-            MAX_PREFILL_URL_LEN,
+            AI_HELP_ANDROID_MODE,
+            AI_HELP_DESKTOP_MODE,
             build_ai_help_context,
             build_ai_help_prompt,
-            build_ai_launch_action,
+            build_desktop_ai_help_action,
         )
 
         cfg = AppConfig()
+        # Vérifie les défauts affinés Q4.2 / Q4.3 / Q4.5
+        self.assertEqual(cfg.update_check_interval_hours, 0)
+        self.assertFalse(cfg.include_prerelease_updates)
+        self.assertFalse(hasattr(cfg, "ai_help_preferred_assistant"))
+        self.assertEqual(AI_HELP_DESKTOP_MODE, "copy_only")
+        self.assertEqual(AI_HELP_ANDROID_MODE, "share_sheet")
+
         fake_key = "AIzaSyPRIVATEKEY0123456789abcdefgh"
         cfg.set_provider_api_keys("gemini", [fake_key])
         cfg.privacy_blacklist_apps = ["keepassxc", "ma-banque-secrete"]
@@ -3180,27 +3228,13 @@ class TestPalier4AIHelpAndPackaging(unittest.TestCase):
         for forbidden in (fake_key, "ma-banque-secrete", "keepassxc", "MonNomPropreSecret", "AliceSecret"):
             self.assertNotIn(forbidden, prompt)
 
-        a_gpt = build_ai_launch_action("chatgpt", prompt)
-        self.assertTrue(a_gpt.prefilled_in_url)
-        self.assertIn("chatgpt.com/?q=", a_gpt.url)
-        self.assertLessEqual(len(a_gpt.url), MAX_PREFILL_URL_LEN)
-
-        a_perp = build_ai_launch_action("perplexity", prompt)
-        self.assertTrue(a_perp.prefilled_in_url)
-        self.assertIn("perplexity.ai/search?q=", a_perp.url)
-
-        a_gem = build_ai_launch_action("gemini", prompt)
-        self.assertFalse(a_gem.prefilled_in_url)
-        self.assertEqual(a_gem.clipboard_text, prompt)
-        self.assertIn("Coller", a_gem.user_instruction_fr)
-
-        a_cl = build_ai_launch_action("claude", prompt)
-        self.assertFalse(a_cl.prefilled_in_url)
-        self.assertEqual(a_cl.clipboard_text, prompt)
-
-        a_other = build_ai_launch_action("other", prompt)
-        self.assertEqual(a_other.url, "")
-        self.assertEqual(a_other.clipboard_text, prompt)
+        # Q4.2 : sur PC, copie du prompt seul — aucun site d'IA ouvert
+        action = build_desktop_ai_help_action(prompt)
+        self.assertEqual(action.clipboard_text, prompt)
+        self.assertIn("Coller", action.user_instruction_fr)
+        for site in ("chatgpt.com", "gemini.google.com", "claude.ai", "perplexity.ai"):
+            self.assertNotIn(site, action.user_instruction_fr.lower())
+            self.assertNotIn(site, prompt.lower())
 
     def test_palier4_file_encodings(self) -> None:
         ps1 = REPO_ROOT / "installers" / "reports" / "deploy_worker.ps1"
