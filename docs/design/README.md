@@ -73,10 +73,10 @@ Ce dossier référence l'ensemble des planches d'interface **Tuxthographe v0.5.0
 - **Clair (2000s) — défaut v0.5.0 :** châssis `#E3E1DB` · surfaces `#ECEAE4` · champs `#FFFFFF` · bordures `#85837C` / `#4A4843` · accent `#1F4E9E` · filet carmin `#A62639`
 - **Sombre — Rétro-Mécanique 2000s :** châssis `#16171A` · barre latérale `#1C1E22` · surfaces `#23262B` · champs `#101114` · bordures `#343842` / `#454A57` · accent `#2E67CE`
 
-## Sauvegarder aussi l'archive `.penpot` hors-ligne
+## Archive `.penpot` hors-ligne
 
-L'export automatique binaire via l'API plugin Penpot (`file.export`) échoue actuellement côté serveur Penpot (`No matching clause:`). Pour conserver une copie 100 % hors-ligne ré-importable dans n'importe quelle instance Penpot, tu peux depuis l'interface web faire :
+L'archive complète ré-importable dans n'importe quelle instance Penpot est sauvegardée ici :
 
-`Menu ☰ → Fichier → Télécharger le fichier Penpot (.penpot)`
+- [`TuxThographe-v0.5.penpot`](./TuxThographe-v0.5.penpot) (~3,09 Mo)
 
-puis enregistrer le fichier sous `docs/design/TuxThographe-v0.5.penpot` (ce chemin n'est pas ignoré par `.gitignore`).
+Pour l'ouvrir : dans Penpot, faire `Projets → ⋮ → Importer des fichiers Penpot` et sélectionner `docs/design/TuxThographe-v0.5.penpot`.
