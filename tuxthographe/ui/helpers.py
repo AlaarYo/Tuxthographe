@@ -23,7 +23,7 @@ from tuxthographe.config import (
 )
 from tuxthographe.llm_common import get_provider_label, normalize_provider_id
 from tuxthographe.theme import (
-    DARK_PALETTE,
+    LIGHT_PALETTE,
     THEME_MODES,
     TOAST_DURATION_CHOICES,
     UI_SCALE_CHOICES,
@@ -137,7 +137,7 @@ def render_diff_into_textbox(
     accessible_markers: bool = False,
 ) -> None:
     """Affiche un diff mot-à-mot adapté au thème (et optionnellement marqué [-/-] [+/+])."""
-    p = palette or DARK_PALETTE
+    p = palette or LIGHT_PALETTE
     tk_text.configure(state="normal")
     tk_text.delete("1.0", "end")
 
@@ -249,25 +249,25 @@ def build_keycap_row(
             ).pack(side="left", padx=4)
         cap = ctk.CTkFrame(
             row,
-            fg_color=palette.surface_alt,
+            fg_color=palette.btn_secondary_bg,
             border_width=max(1, palette.border_width),
             border_color=palette.border_strong,
-            corner_radius=6,
+            corner_radius=3,
         )
         cap.pack(side="left")
         ctk.CTkLabel(
             cap,
             text=key_label,
-            font=(UI_FONT, font_size, "bold"),
+            font=(MONO_FONT, font_size, "bold"),
             text_color=palette.text_primary,
-        ).pack(padx=9, pady=4)
+        ).pack(padx=9, pady=3)
     return row
 
 
 def apply_focus_ring(widget: tk.Misc, palette: ThemePalette) -> None:
     """Ajoute un anneau visuel de focus clavier accessible (Tab / Shift+Tab)."""
-    orig_border = None
-    orig_width = None
+    if getattr(widget, "_tux_focus_ring_bound", False):
+        return
     try:
         orig_border = widget.cget("border_color")
         orig_width = widget.cget("border_width")
@@ -290,8 +290,74 @@ def apply_focus_ring(widget: tk.Misc, palette: ThemePalette) -> None:
     try:
         widget.bind("<FocusIn>", _on_focus_in, add="+")
         widget.bind("<FocusOut>", _on_focus_out, add="+")
+        setattr(widget, "_tux_focus_ring_bound", True)
     except Exception:
         pass
+
+
+_FOCUSABLE_CTK_TYPES = (
+    ctk.CTkButton,
+    ctk.CTkEntry,
+    ctk.CTkTextbox,
+    ctk.CTkCheckBox,
+    ctk.CTkSwitch,
+    ctk.CTkOptionMenu,
+)
+
+
+def install_focus_rings(root_widget: tk.Misc, palette: ThemePalette) -> int:
+    """Installe récursivement un anneau de focus clavier visible sur tous les contrôles interactifs."""
+    bound_count = 0
+    stack: list[tk.Misc] = [root_widget]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, _FOCUSABLE_CTK_TYPES):
+            if not getattr(current, "_tux_focus_ring_bound", False):
+                apply_focus_ring(current, palette)
+                if getattr(current, "_tux_focus_ring_bound", False):
+                    bound_count += 1
+        try:
+            children = current.winfo_children()
+        except Exception:
+            children = []
+        if children:
+            stack.extend(children)
+    return bound_count
+
+
+def option_menu_colors(palette: ThemePalette) -> dict[str, str]:
+    """Retourne les couleurs WCAG AA/AAA pour `CTkOptionMenu` (y compris Contraste élevé)."""
+    return {
+        "fg_color": palette.btn_secondary_bg,
+        "button_color": palette.btn_secondary_hover,
+        "button_hover_color": palette.accent,
+        "text_color": palette.btn_secondary_text,
+        "dropdown_fg_color": palette.surface,
+        "dropdown_hover_color": palette.surface_hover,
+        "dropdown_text_color": palette.text_primary,
+    }
+
+
+def checkbox_colors(palette: ThemePalette) -> dict[str, str]:
+    """Retourne les couleurs WCAG AA/AAA pour `CTkCheckBox` (y compris Contraste élevé)."""
+    return {
+        "text_color": palette.text_primary,
+        "fg_color": palette.accent,
+        "hover_color": palette.accent_hover,
+        "border_color": palette.border_strong,
+        "checkmark_color": palette.text_on_accent,
+    }
+
+
+def switch_colors(palette: ThemePalette) -> dict[str, str]:
+    """Retourne les couleurs WCAG AA/AAA pour `CTkSwitch` (y compris Contraste élevé)."""
+    return {
+        "text_color": palette.text_primary,
+        "progress_color": palette.accent,
+        "fg_color": palette.border_strong,
+        "button_color": palette.text_primary,
+        "button_hover_color": palette.accent_hover,
+    }
 
 
 @dataclass(frozen=True)
@@ -323,6 +389,36 @@ def _short_model_label(model_id: str) -> str:
     if "gemma3" in low:
         return "Gemma 3 4B"
     return raw.split("-q4", 1)[0][:18]
+
+
+def segmented_button_colors(palette: ThemePalette) -> dict[str, str]:
+    """Retourne les couleurs WCAG AA/AAA pour `CTkSegmentedButton` (sélectionné & non sélectionné)."""
+    if palette.name == "high_contrast":
+        return {
+            "fg_color": palette.surface_alt,
+            "selected_color": palette.nav_active_bg,
+            "selected_hover_color": "#1E3A8A",
+            "unselected_color": palette.btn_secondary_bg,
+            "unselected_hover_color": palette.btn_secondary_hover,
+            "text_color": "#FFFFFF",
+        }
+    if palette.is_light:
+        return {
+            "fg_color": palette.text_muted,
+            "selected_color": palette.accent,
+            "selected_hover_color": palette.accent_hover,
+            "unselected_color": palette.text_muted,
+            "unselected_hover_color": palette.text_secondary,
+            "text_color": "#FFFFFF",
+        }
+    return {
+        "fg_color": palette.btn_secondary_bg,
+        "selected_color": palette.accent,
+        "selected_hover_color": palette.accent_hover,
+        "unselected_color": palette.btn_secondary_bg,
+        "unselected_hover_color": palette.btn_secondary_hover,
+        "text_color": "#FFFFFF",
+    }
 
 
 def badge_colors_for_kind(kind: str, palette: ThemePalette) -> tuple[str, str]:
@@ -420,7 +516,7 @@ def compute_engine_badge(
             kind="offline",
             symbol="○",
             label="Hors-ligne · Non installé",
-            detail="Installez la correction hors-ligne dans Moteur & Clés.",
+            detail="Installe la correction hors-ligne dans Moteur & Clés.",
             tooltip="Hors-ligne non installé",
         )
 
@@ -451,6 +547,6 @@ def compute_engine_badge(
         kind="offline",
         symbol="○",
         label="Hors-ligne · À configurer",
-        detail="Ajoutez une clé API ou installez un moteur hors-ligne.",
+        detail="Ajoute une clé API ou installe un moteur hors-ligne.",
         tooltip="À configurer",
     )

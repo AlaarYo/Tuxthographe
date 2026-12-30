@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
+import logging
 import shutil
+import sys
 import threading
 import time
 from dataclasses import asdict, dataclass
@@ -13,6 +16,22 @@ from typing import Any, Callable, Optional
 import httpx
 
 from tuxthographe.core.network_probe import NetworkProbe, NetworkStatus
+
+log = logging.getLogger("tuxthographe.model_downloader")
+
+_ES_CONTINUOUS = 0x80000000
+_ES_SYSTEM_REQUIRED = 0x00000001
+
+
+def _set_prevent_sleep(prevent: bool) -> None:
+    """Empêche la mise en veille système sous Windows pendant un téléchargement lourd."""
+    if sys.platform != "win32":
+        return
+    try:
+        flags = (_ES_CONTINUOUS | _ES_SYSTEM_REQUIRED) if prevent else _ES_CONTINUOUS
+        ctypes.windll.kernel32.SetThreadExecutionState(flags)
+    except Exception:
+        pass
 
 
 class ModelDownloadError(RuntimeError):
@@ -33,7 +52,7 @@ class MeteredConnectionBlockedError(ModelDownloadError):
         )
         super().__init__(
             f"{reason} Téléchargement de {size_label} mis en pause pour éviter une consommation de forfait. "
-            "Autorisez explicitement ce téléchargement pour continuer."
+            "Autorise explicitement ce téléchargement pour continuer."
         )
 
 
@@ -57,7 +76,7 @@ class ChecksumMismatchError(ModelDownloadError):
         self.actual = actual
         super().__init__(
             "Le fichier téléchargé semble corrompu (empreinte de vérification incorrecte). "
-            "Il a été supprimé par sécurité : relancez le téléchargement."
+            "Il a été supprimé par sécurité : relance le téléchargement."
         )
 
 
@@ -199,12 +218,82 @@ class ModelDownloader:
         allow_metered: bool = False,
         handle: Optional[DownloadHandle] = None,
         on_progress: Optional[Callable[[DownloadProgress], None]] = None,
-        timeout_s: float = 30.0,
+        timeout_s: float = 60.0,
+        max_retries: int = 4,
     ) -> Path:
-        """Télécharge `url` vers `dest_path` de façon atomique et vérifiée."""
+        """Télécharge `url` vers `dest_path` de façon atomique, résiliente (reprise auto Range) et vérifiée."""
         dest = Path(dest_path)
         expected_hash = (expected_sha256 or "").strip().lower()
         item_label = item_id or dest.name
+        log.info("Début téléchargement %s (%s octets attendus)", item_label, expected_size_bytes)
+
+        _set_prevent_sleep(True)
+        try:
+            attempts = max(1, int(max_retries) + 1)
+            last_exc: Optional[Exception] = None
+            for attempt in range(attempts):
+                if attempt > 0 and handle is not None:
+                    if handle.is_cancelled:
+                        raise DownloadCancelledError("Téléchargement annulé.")
+                    if handle.is_paused:
+                        raise DownloadPausedError("Téléchargement mis en pause.")
+                try:
+                    return self._download_once(
+                        url,
+                        dest,
+                        item_label=item_label,
+                        expected_size_bytes=expected_size_bytes,
+                        expected_hash=expected_hash,
+                        allow_metered=allow_metered,
+                        handle=handle,
+                        on_progress=on_progress,
+                        timeout_s=timeout_s,
+                    )
+                except (
+                    DownloadPausedError,
+                    DownloadCancelledError,
+                    MeteredConnectionBlockedError,
+                    InsufficientDiskSpaceError,
+                    ChecksumMismatchError,
+                ):
+                    raise
+                except ModelDownloadError as exc:
+                    last_exc = exc
+                    status_code = int(getattr(exc, "status_code", 0) or 0)
+                    if status_code in (400, 401, 403, 404, 410):
+                        log.error("Échec définitif téléchargement %s (HTTP %s): %s", item_label, status_code, exc)
+                        raise
+                    if attempt + 1 >= attempts:
+                        log.error("Échec téléchargement %s après %d tentatives: %s", item_label, attempts, exc)
+                        raise
+                    delay = min(8.0, 1.5 * (attempt + 1))
+                    log.warning(
+                        "Coupure téléchargement %s (tentative %d/%d), reprise Range dans %.1fs: %s",
+                        item_label,
+                        attempt + 1,
+                        attempts,
+                        delay,
+                        exc,
+                    )
+                    time.sleep(delay)
+            assert last_exc is not None
+            raise last_exc
+        finally:
+            _set_prevent_sleep(False)
+
+    def _download_once(
+        self,
+        url: str,
+        dest: Path,
+        *,
+        item_label: str,
+        expected_size_bytes: int,
+        expected_hash: str,
+        allow_metered: bool,
+        handle: Optional[DownloadHandle],
+        on_progress: Optional[Callable[[DownloadProgress], None]],
+        timeout_s: float,
+    ) -> Path:
 
         # 1. Déjà présent et intègre
         if dest.exists() and dest.is_file():
@@ -288,12 +377,12 @@ class ModelDownloader:
                             _emit(existing_offset, existing_offset, "completed", is_resumed=True)
                             return dest
                         part_path.unlink(missing_ok=True)
-                        return self.download(
+                        return self._download_once(
                             url,
                             dest,
-                            item_id=item_id,
+                            item_label=item_label,
                             expected_size_bytes=expected_size_bytes,
-                            expected_sha256=expected_sha256,
+                            expected_hash=expected_hash,
                             allow_metered=allow_metered,
                             handle=handle,
                             on_progress=on_progress,
@@ -301,7 +390,9 @@ class ModelDownloader:
                         )
 
                     if resp.status_code >= 400:
-                        raise ModelDownloadError(f"Erreur serveur HTTP {resp.status_code} lors du téléchargement.")
+                        err = ModelDownloadError(f"Erreur serveur HTTP {resp.status_code} lors du téléchargement.")
+                        setattr(err, "status_code", resp.status_code)
+                        raise err
 
                     if resp.status_code == 206 and existing_offset > 0:
                         content_range = resp.headers.get("content-range", "")
@@ -374,7 +465,7 @@ class ModelDownloader:
 
         if total_bytes > 0 and downloaded < total_bytes:
             raise ModelDownloadError(
-                f"Téléchargement incomplet ({downloaded}/{total_bytes} octets) — relancez pour reprendre."
+                f"Téléchargement incomplet ({downloaded}/{total_bytes} octets) — relance pour reprendre."
             )
 
         # 4. Vérification SHA-256 obligatoire si fournie

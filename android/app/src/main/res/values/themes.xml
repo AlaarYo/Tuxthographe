@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Tuxthographe" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">@color/tux_amber_500</item>
+        <item name="colorPrimary">@color/tux_cobalt_500</item>
         <item name="colorOnPrimary">@color/tux_on_primary</item>
-        <item name="colorPrimaryContainer">@color/tux_amber_bg</item>
-        <item name="colorOnPrimaryContainer">@color/tux_amber_400</item>
+        <item name="colorPrimaryContainer">@color/tux_cobalt_bg</item>
+        <item name="colorOnPrimaryContainer">@color/tux_cobalt_400</item>
         <item name="colorSecondary">@color/tux_sky_400</item>
         <item name="colorOnSecondary">@color/tux_slate_950</item>
         <item name="colorSecondaryContainer">@color/tux_sky_bg</item>
@@ -15,14 +15,68 @@
         <item name="colorOnSurface">@color/tux_text_primary</item>
         <item name="colorOnSurfaceVariant">@color/tux_text_secondary</item>
         <item name="colorOutline">@color/tux_outline</item>
+        <item name="tuxStatusOk">@color/tux_emerald_400</item>
+        <item name="tuxStatusWarning">@color/tux_amber_400</item>
+        <item name="tuxStatusError">@color/tux_rose_400</item>
+        <item name="tuxStatusInfo">@color/tux_sky_400</item>
+        <item name="tuxKeySpecialBg">@color/tux_slate_700</item>
+        <item name="tuxKeyBorder">@color/tux_slate_700</item>
         <item name="android:statusBarColor">@color/tux_bg</item>
         <item name="android:navigationBarColor">@color/tux_surface</item>
         <item name="android:windowLightStatusBar">false</item>
     </style>
 
+    <style name="Theme.Tuxthographe.Light" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/tux_cobalt_600</item>
+        <item name="colorOnPrimary">@color/tux_white</item>
+        <item name="colorPrimaryContainer">#DCE6F7</item>
+        <item name="colorOnPrimaryContainer">#123166</item>
+        <item name="colorSecondary">@color/tux_crimson_500</item>
+        <item name="colorOnSecondary">@color/tux_white</item>
+        <item name="android:colorBackground">#E3E1DB</item>
+        <item name="colorSurface">#ECEAE4</item>
+        <item name="colorSurfaceVariant">#DDD9D0</item>
+        <item name="colorOnSurface">#111111</item>
+        <item name="colorOnSurfaceVariant">#4E4D48</item>
+        <item name="colorOutline">#85837C</item>
+        <item name="tuxStatusOk">@color/tux_emerald_light</item>
+        <item name="tuxStatusWarning">@color/tux_amber_light</item>
+        <item name="tuxStatusError">@color/tux_rose_light</item>
+        <item name="tuxStatusInfo">@color/tux_cobalt_600</item>
+        <item name="tuxKeySpecialBg">#D5D2CA</item>
+        <item name="tuxKeyBorder">#85837C</item>
+        <item name="android:statusBarColor">#E3E1DB</item>
+        <item name="android:navigationBarColor">#ECEAE4</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
+    <style name="Theme.Tuxthographe.HighContrast" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">@color/tux_hc_accent</item>
+        <item name="colorOnPrimary">@color/tux_black</item>
+        <item name="colorPrimaryContainer">#1F1F00</item>
+        <item name="colorOnPrimaryContainer">@color/tux_hc_accent</item>
+        <item name="colorSecondary">#7DD3FC</item>
+        <item name="colorOnSecondary">@color/tux_black</item>
+        <item name="android:colorBackground">@color/tux_black</item>
+        <item name="colorSurface">#0A0A0A</item>
+        <item name="colorSurfaceVariant">#1A1A1A</item>
+        <item name="colorOnSurface">@color/tux_white</item>
+        <item name="colorOnSurfaceVariant">@color/tux_slate_100</item>
+        <item name="colorOutline">@color/tux_hc_border</item>
+        <item name="tuxStatusOk">@color/tux_hc_ok</item>
+        <item name="tuxStatusWarning">@color/tux_hc_accent</item>
+        <item name="tuxStatusError">@color/tux_hc_error</item>
+        <item name="tuxStatusInfo">@color/tux_hc_info</item>
+        <item name="tuxKeySpecialBg">@color/tux_hc_key_special</item>
+        <item name="tuxKeyBorder">@color/tux_hc_border</item>
+        <item name="android:statusBarColor">@color/tux_black</item>
+        <item name="android:navigationBarColor">@color/tux_black</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+
     <!-- Translucent overlay theme WITHOUT screenOrientation (safe on Android 8.0+ API 26). -->
     <style name="Theme.Tuxthographe.Translucent" parent="Theme.Material3.Dark.NoActionBar">
-        <item name="colorPrimary">@color/tux_amber_500</item>
+        <item name="colorPrimary">@color/tux_cobalt_500</item>
         <item name="colorOnPrimary">@color/tux_on_primary</item>
         <item name="colorSecondary">@color/tux_sky_400</item>
         <item name="colorSurface">@color/tux_surface</item>
@@ -30,6 +84,12 @@
         <item name="colorOnSurface">@color/tux_text_primary</item>
         <item name="colorOnSurfaceVariant">@color/tux_text_secondary</item>
         <item name="colorOutline">@color/tux_outline</item>
+        <item name="tuxStatusOk">@color/tux_emerald_400</item>
+        <item name="tuxStatusWarning">@color/tux_amber_400</item>
+        <item name="tuxStatusError">@color/tux_rose_400</item>
+        <item name="tuxStatusInfo">@color/tux_sky_400</item>
+        <item name="tuxKeySpecialBg">@color/tux_slate_700</item>
+        <item name="tuxKeyBorder">@color/tux_slate_700</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowContentOverlay">@null</item>

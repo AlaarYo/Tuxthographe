@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+import urllib.parse
 from collections import OrderedDict
 from typing import Any, Optional
 
@@ -223,7 +224,7 @@ def build_thinking_config(model_name: str, power_level: str):
             "low": types.ThinkingLevel.LOW,
             "medium": types.ThinkingLevel.MEDIUM,
             "high": types.ThinkingLevel.HIGH,
-            "xhigh": types.ThinkingLevel.XHIGH,
+            "xhigh": getattr(types.ThinkingLevel, "XHIGH", types.ThinkingLevel.HIGH),
         }
         chosen = level_map.get(level, types.ThinkingLevel.MINIMAL)
         return types.ThinkingConfig(
@@ -559,7 +560,7 @@ class GeminiEngine:
         model_name = (mode_cfg.model or "").strip()
         with self._lock:
             base_url = self._base_url
-        url = f"{base_url}/models/{model_name}:streamGenerateContent?alt=sse"
+        url = f"{base_url}/models/{urllib.parse.quote(model_name, safe='')}:streamGenerateContent?alt=sse"
         headers = {
             "x-goog-api-key": api_key,
             "content-type": "application/json",
@@ -855,7 +856,7 @@ class GeminiEngine:
         effective_timeout = max(10.0, float(timeout_s))
         with self._lock:
             base_url = self._base_url
-        url = f"{base_url}/models/{model_name}:generateContent"
+        url = f"{base_url}/models/{urllib.parse.quote(model_name, safe='')}:generateContent"
 
         headers = {"x-goog-api-key": api_key, "content-type": "application/json"}
         thinking_note = ""

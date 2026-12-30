@@ -216,8 +216,12 @@ class TuxthographeController:
             )
 
         self._busy_lock = threading.Lock()
+        self._dispatch_lock = threading.Lock()
+        self._hotkey_pending = False
         self._history_lock = threading.Lock()
+        self._history_write_lock = threading.Lock()
         self._last_win_lock = threading.Lock()
+        self._return_watch_lock = threading.Lock()
         self._last_external_window: dict[str, Any] = {}
         self._last_undo: Optional[dict[str, Any]] = None
         self._cancel_event = threading.Event()
@@ -496,7 +500,11 @@ class TuxthographeController:
                 if item == "feedback":
                     self.trigger_feedback(source="hotkey")
                 else:
-                    self.handle_hotkey(item)
+                    try:
+                        self.handle_hotkey(item)
+                    finally:
+                        with self._dispatch_lock:
+                            self._hotkey_pending = False
         finally:
             uninit = getattr(self._ops, "uninitialize_uia_thread", None)
             if callable(uninit):
@@ -513,12 +521,15 @@ class TuxthographeController:
             return
         if self.paused:
             return
-        self._return_watch_cancel.set()
+        with self._return_watch_lock:
+            self._return_watch_cancel.set()
 
-        if self._busy_lock.locked():
-            self._cancel_event.set()
-            self._emit_toast("Requête annulée", "warning")
-            return
+        with self._dispatch_lock:
+            if self._busy_lock.locked() or self._hotkey_pending:
+                self._cancel_event.set()
+                self._emit_toast("Requête annulée", "warning")
+                return
+            self._hotkey_pending = True
 
         self._start_worker()
         self._work_queue.put(mode_name)
@@ -628,19 +639,26 @@ class TuxthographeController:
         errors: list[str] = []
         if self._hotkey_mgr is not None:
             fb_hk = new_config.feedback_hotkey if new_config.test_mode else ""
-            try:
-                errors = self._hotkey_mgr.update_hotkeys(
-                    new_config.fast_mode.hotkey,
-                    new_config.reformulate_mode.hotkey,
-                    feedback_hotkey=fb_hk,
-                )
-            except TypeError:
-                errors = self._hotkey_mgr.update_hotkeys(
-                    new_config.fast_mode.hotkey,
-                    new_config.reformulate_mode.hotkey,
-                )
-            self.hotkey_errors = list(errors)
+            desired_hotkeys = (new_config.fast_mode.hotkey, new_config.reformulate_mode.hotkey, fb_hk)
+            if getattr(self, "_last_applied_hotkeys", None) != desired_hotkeys:
+                try:
+                    errors = self._hotkey_mgr.update_hotkeys(
+                        new_config.fast_mode.hotkey,
+                        new_config.reformulate_mode.hotkey,
+                        feedback_hotkey=fb_hk,
+                    )
+                except TypeError:
+                    errors = self._hotkey_mgr.update_hotkeys(
+                        new_config.fast_mode.hotkey,
+                        new_config.reformulate_mode.hotkey,
+                    )
+                self._last_applied_hotkeys = desired_hotkeys
+                self.hotkey_errors = list(errors)
         return errors
+
+    @property
+    def is_paused(self) -> bool:
+        return bool(self.paused)
 
     def set_paused(self, paused: bool) -> None:
         self.paused = bool(paused)
@@ -679,12 +697,13 @@ class TuxthographeController:
             return
         path = self._resolve_history_path()
         try:
-            with self._history_lock:
-                payload = [asdict(e) for e in self.history]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-            tmp.replace(path)
+            with self._history_write_lock:
+                with self._history_lock:
+                    payload = [asdict(e) for e in self.history]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+                tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                tmp.replace(path)
         except Exception as exc:
             log.warning("Impossible de sauvegarder history.json: %s", exc)
 
@@ -832,9 +851,10 @@ class TuxthographeController:
     ) -> None:
         """Surveille passivement le retour sur (hwnd, orig_title) pour coller automatiquement."""
         ops = self._ops
-        self._return_watch_cancel.set()
-        cancel_ev = threading.Event()
-        self._return_watch_cancel = cancel_ev
+        with self._return_watch_lock:
+            self._return_watch_cancel.set()
+            cancel_ev = threading.Event()
+            self._return_watch_cancel = cancel_ev
 
         def _watch() -> None:
             deadline = time.monotonic() + timeout_s
@@ -865,7 +885,8 @@ class TuxthographeController:
                         if trace_id:
                             self.telemetry.update_trace(trace_id, paste_ok=False, toast_message="Impossible de coller (fenêtre Admin)")
                         return
-                    entry.pasted_on_return = True
+                    with self._history_lock:
+                        entry.pasted_on_return = True
                     self._save_history()
                     if trace_id:
                         self.telemetry.update_trace(
@@ -967,7 +988,7 @@ class TuxthographeController:
                 wm_class=wm_class,
             )
             if priv.blocked and not self.router.has_local_engine(self.config):
-                msg = "Protégé — hors-ligne uniquement. Installez la correction hors-ligne (15 Mo)."
+                msg = "Protégé — hors-ligne uniquement. Installe la correction hors-ligne (15 Mo)."
                 trace.outcome = "aborted"
                 trace.error_code = "TUX-PRIV-BLOCK"
                 trace.zero_selection_guard = f"privacy_blacklist:{priv.matched_rule}"

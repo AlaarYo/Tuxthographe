@@ -176,13 +176,17 @@ if [ "$INSTALL_MODE" = "nix_flake" ]; then
 else
     info "Flakes indisponibles — installation locale via nix-shell..."
     mkdir -p "$LOCAL_SHARE" "$LOCAL_BIN"
-    rm -rf "$LOCAL_SHARE/tuxthographe" "$LOCAL_SHARE/assets"
-    cp -r "$SOURCE_DIR/main.py" "$SOURCE_DIR/tuxthographe" "$SOURCE_DIR/assets" "$SOURCE_DIR/shell.nix" "$LOCAL_SHARE/"
+    rm -rf "$LOCAL_SHARE/tuxthographe" "$LOCAL_SHARE/assets" "$LOCAL_SHARE/docs"
+    cp -r "$SOURCE_DIR/main.py" "$SOURCE_DIR/models_manifest.json" "$SOURCE_DIR/CREDITS.md" "$SOURCE_DIR/docs" "$SOURCE_DIR/tuxthographe" "$SOURCE_DIR/assets" "$SOURCE_DIR/shell.nix" "$LOCAL_SHARE/"
     cat > "$LOCAL_WRAPPER" <<EOF
 #!/usr/bin/env bash
 set -euo pipefail
 export TUXTHOGRAPHE_BIN="$LOCAL_WRAPPER"
-exec nix-shell "$LOCAL_SHARE/shell.nix" --run "python3 '$LOCAL_SHARE/main.py' \$*"
+CMD="\$(printf 'python3 %q' "$LOCAL_SHARE/main.py")"
+if [ \$# -gt 0 ]; then
+    CMD="\$CMD \$(printf '%q ' "\$@")"
+fi
+exec nix-shell "$LOCAL_SHARE/shell.nix" --run "\$CMD"
 EOF
     chmod +x "$LOCAL_WRAPPER"
     ok "Wrapper local installé : $LOCAL_WRAPPER"
@@ -215,18 +219,32 @@ ok "Commande globale créée : $UPDATE_CMD"
 # ─── MÉTADONNÉES D'INSTALLATION ──────────────────────────────────────────────
 
 mkdir -p "$CONFIG_DIR"
-VERSION="$(python3 -c "import re; m=re.search(r'__version__\s*=\s*[\"\x27]([^\"\x27]+)', open('$SOURCE_DIR/tuxthographe/__init__.py').read()); print(m.group(1) if m else '')" 2>/dev/null || echo "")"
+VERSION="$(python3 - "$SOURCE_DIR/tuxthographe/__init__.py" <<'PY' 2>/dev/null || echo ""
+import re, sys
+try:
+    txt = open(sys.argv[1], encoding="utf-8").read()
+    m = re.search(r'__version__\s*=\s*["\x27]([^"\x27]+)', txt)
+    print(m.group(1) if m else "")
+except Exception:
+    pass
+PY
+)"
 NOW_ISO="$(date -Iseconds)"
-cat > "$META_FILE" <<EOF
-{
-  "source_dir": "$SOURCE_DIR",
-  "install_dir": "$STABLE_BIN",
-  "installed_version": "$VERSION",
-  "installed_at": "$NOW_ISO",
-  "mode": "$INSTALL_MODE",
-  "provider": "$PROVIDER"
+python3 - "$META_FILE" "$SOURCE_DIR" "$STABLE_BIN" "$VERSION" "$NOW_ISO" "$INSTALL_MODE" "$PROVIDER" <<'PY'
+import json, sys
+out_path, src, inst, ver, now_iso, mode, prov = sys.argv[1:8]
+data = {
+    "source_dir": src,
+    "install_dir": inst,
+    "installed_version": ver,
+    "installed_at": now_iso,
+    "mode": mode,
+    "provider": prov,
 }
-EOF
+with open(out_path, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, ensure_ascii=False, indent=2)
+    fh.write("\n")
+PY
 chmod 600 "$META_FILE" || true
 
 # ─── DÉMARRAGE AUTOMATIQUE (systemd --user + XDG autostart) ─────────────────
@@ -290,10 +308,10 @@ if [ "${XDG_SESSION_TYPE:-}" = "wayland" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; the
     echo "    Correction rapide : $STABLE_BIN --trigger fast"
     echo "    Reformulation     : $STABLE_BIN --trigger reformulate"
     echo "    Retour de test    : $STABLE_BIN --feedback"
-    echo "    (Snippets prêts à copier dans l'onglet 'Retours & Debug' de Tuxthographe.)"
+    echo "    (Commandes prêtes à copier dans 'Diagnostic' → Options avancées de Tuxthographe.)"
 fi
 
 echo ""
-ok "Tuxthographe v${VERSION:-0.4.0} installé !"
+ok "Tuxthographe v${VERSION:-0.5.0} installé !"
 info "Pour mettre à jour plus tard : lance simplement  tuxthographe-update"
 info "Ou depuis un nouveau dossier  :  tuxthographe-update /chemin/vers/nouveau/Tuxthographe"

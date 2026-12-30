@@ -90,9 +90,31 @@ def build_ai_help_context(
     loc = local_ai_snapshot or {}
 
     ram_gb = hw.get("ram_total_gb")
+    if not (isinstance(ram_gb, (int, float)) and ram_gb > 0):
+        ram_mb = hw.get("ram_total_mb")
+        if isinstance(ram_mb, (int, float)) and ram_mb > 0:
+            ram_gb = float(ram_mb) / 1024.0
     ram_summary = f"{ram_gb:.0f} Go RAM".replace(".", ",") if isinstance(ram_gb, (int, float)) and ram_gb > 0 else "non détectée"
+
+    primary_gpu = hw.get("primary_gpu") if isinstance(hw.get("primary_gpu"), dict) else None
+    gpus_list = hw.get("gpus") if isinstance(hw.get("gpus"), list) else []
     gpu_vram = hw.get("gpu_vram_gb")
-    gpu_name = "accélération graphique" if hw.get("has_gpu") else "processeur seul"
+    if not (isinstance(gpu_vram, (int, float)) and gpu_vram > 0) and primary_gpu is not None:
+        vram_mb = primary_gpu.get("vram_mb")
+        if isinstance(vram_mb, (int, float)) and vram_mb > 0:
+            gpu_vram = float(vram_mb) / 1024.0
+
+    if "has_gpu" in hw:
+        has_gpu = bool(hw.get("has_gpu"))
+    elif primary_gpu is not None:
+        has_gpu = (
+            str(primary_gpu.get("backend") or "").lower() != "cpu"
+            or (isinstance(primary_gpu.get("vram_mb"), (int, float)) and primary_gpu["vram_mb"] > 0)
+        )
+    else:
+        has_gpu = bool(gpus_list)
+
+    gpu_name = "accélération graphique" if has_gpu else "processeur seul"
     if isinstance(gpu_vram, (int, float)) and gpu_vram > 0:
         gpu_summary = f"{gpu_name} ({gpu_vram:.1f} Go)".replace(".", ",")
     else:
@@ -107,7 +129,11 @@ def build_ai_help_context(
     offline_list: list[str] = []
     if loc.get("grammalecte_installed"):
         offline_list.append("Grammalecte (sans IA)")
-    if loc.get("local_llm_installed") or loc.get("installed_models"):
+    installed_llms = [
+        m for m in (loc.get("installed_models") or [])
+        if str(m).strip().lower() not in ("", "grammalecte") and not str(m).strip().lower().startswith("grammalecte-")
+    ]
+    if loc.get("local_llm_installed") or loc.get("active_local_model") or installed_llms:
         offline_list.append("IA locale installée")
 
     if net.get("online") is False:
@@ -191,6 +217,6 @@ def build_desktop_ai_help_action(prompt: str) -> AICopyAction:
     return AICopyAction(
         clipboard_text=prompt,
         user_instruction_fr=(
-            "Le message d'aide est copié ! Ouvrez l'IA de votre choix, faites Coller (Ctrl+V) puis Envoyer."
+            "Le message d'aide est copié ! Ouvre l'IA de ton choix, fais Coller (Ctrl+V) puis Envoyer."
         ),
     )

@@ -1,5 +1,5 @@
 {
-  description = "Tuxthographe v0.4.0 — Correcteur et reformulateur IA multi-OS (Linux/NixOS + Claude / Gemini / OpenAI-compat)";
+  description = "Tuxthographe v0.5.0 — Correcteur et reformulateur IA multi-OS (Linux/NixOS + Claude / Gemini / OpenAI-compat / IA locale)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -57,7 +57,7 @@
 
           tuxthographe = pkgs.stdenv.mkDerivation {
             pname = "tuxthographe";
-            version = "0.4.0";
+            version = "0.5.0";
             src = ./.;
 
             nativeBuildInputs = [ pkgs.makeWrapper ];

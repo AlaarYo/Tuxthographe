@@ -32,13 +32,57 @@ PRESET_CLAUDE_MODELS: list[str] = [
 ]
 
 PRESET_OPENAI_COMPAT_MODELS: list[str] = [
+    "mistral-small-latest",
+    "llama-3.1-8b-instant",
+    "llama-3.3-70b-versatile",
+    "qwen/qwen3-32b",
     "gpt-4o-mini",
     "gpt-4o",
     "gpt-4.1-mini",
     "gpt-4.1",
     "llama3.2",
-    "mistral-small-latest",
 ]
+
+OPENAI_COMPAT_PRESETS: dict[str, dict[str, str]] = {
+    "mistral": {
+        "id": "mistral",
+        "label": "Mistral AI",
+        "short_label": "Mistral",
+        "base_url": "https://api.mistral.ai/v1",
+        "fast_model": "mistral-small-latest",
+        "reformulate_model": "mistral-small-latest",
+        "console_url": "https://console.mistral.ai/api-keys",
+        "privacy_note": "Entreprise française (RGPD). Pense à désactiver le partage d'amélioration dans Admin → Privacy.",
+    },
+    "groq": {
+        "id": "groq",
+        "label": "Groq",
+        "short_label": "Groq",
+        "base_url": "https://api.groq.com/openai/v1",
+        "fast_model": "llama-3.1-8b-instant",
+        "reformulate_model": "llama-3.3-70b-versatile",
+        "console_url": "https://console.groq.com/keys",
+        "privacy_note": "Gratuit sans carte. N'entraîne pas sur tes textes (option zéro conservation dispo).",
+    },
+    "openai": {
+        "id": "openai",
+        "label": "OpenAI",
+        "short_label": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "fast_model": "gpt-4o-mini",
+        "reformulate_model": "gpt-4o",
+        "console_url": "https://platform.openai.com/api-keys",
+        "privacy_note": "Payant (carte bancaire requise).",
+    },
+}
+
+
+def detect_openai_compat_preset(raw_key: str) -> str:
+    """Détecte le sous-service compatible OpenAI probable à partir du préfixe de clé."""
+    key = (raw_key or "").strip()
+    if key.startswith("gsk_"):
+        return "groq"
+    return ""
 
 PROVIDER_SPECS: dict[str, dict[str, object]] = {
     "gemini": {
@@ -56,7 +100,7 @@ PROVIDER_SPECS: dict[str, dict[str, object]] = {
         "label": "Anthropic Claude",
         "short_label": "Claude",
         "env_var": "ANTHROPIC_API_KEY",
-        "key_help": "Clé récupérable sur Anthropic Console (console.anthropic.com/settings/keys).",
+        "key_help": "Payant (carte bancaire requise) — clé sur Anthropic Console (console.anthropic.com/settings/keys).",
         "default_fast_model": "claude-haiku-5-5",
         "default_reformulate_model": "claude-sonnet-5-6",
         "preset_models": PRESET_CLAUDE_MODELS,

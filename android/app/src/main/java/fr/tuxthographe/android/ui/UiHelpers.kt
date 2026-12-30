@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -13,11 +14,55 @@ import android.provider.Settings
 import android.view.accessibility.AccessibilityManager
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
+import fr.tuxthographe.android.R
 import fr.tuxthographe.android.TuxApplication
+import fr.tuxthographe.android.core.AppConfig
 import fr.tuxthographe.android.ime.TuxQuickImeService
 import fr.tuxthographe.android.service.TuxAccessibilityService
 
 object UiHelpers {
+    fun isSystemDarkMode(context: Context): Boolean {
+        return try {
+            val mask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+            mask == Configuration.UI_MODE_NIGHT_YES
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    fun resolveThemeResId(themeMode: String, isSystemDark: Boolean): Int {
+        return when (themeMode) {
+            AppConfig.THEME_LIGHT -> R.style.Theme_Tuxthographe_Light
+            AppConfig.THEME_DARK -> R.style.Theme_Tuxthographe
+            AppConfig.THEME_HIGH_CONTRAST -> R.style.Theme_Tuxthographe_HighContrast
+            else -> if (isSystemDark) R.style.Theme_Tuxthographe else R.style.Theme_Tuxthographe_Light
+        }
+    }
+
+    fun resolveThemeColor(context: Context, attrRes: Int, fallbackColorRes: Int): Int {
+        val tv = android.util.TypedValue()
+        return if (context.theme.resolveAttribute(attrRes, tv, true)) {
+            if (tv.resourceId != 0) context.getColor(tv.resourceId) else tv.data
+        } else {
+            context.getColor(fallbackColorRes)
+        }
+    }
+
+    fun performKeyTapFeedback(context: Context) {
+        if (!isHapticEnabled(context)) return
+        try {
+            val vibrator = getVibrator(context) ?: return
+            if (!vibrator.hasVibrator()) return
+            val effect = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+            } else {
+                VibrationEffect.createOneShot(10L, VibrationEffect.DEFAULT_AMPLITUDE)
+            }
+            vibrator.vibrate(effect)
+        } catch (_: Exception) {
+        }
+    }
+
     fun copyToClipboard(context: Context, label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         cm.setPrimaryClip(ClipData.newPlainText(label, text))

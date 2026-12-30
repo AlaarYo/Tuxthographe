@@ -597,7 +597,7 @@ def recommend_local_tier(
 
     if arch == "x64" and not has_avx2:
         warnings.append(
-            "Votre processeur ne prend pas en charge AVX2 : la correction classique (sans IA) est recommandée."
+            "Ton processeur ne prend pas en charge AVX2 : la correction classique (sans IA) est recommandée."
         )
         return ("classique", "cpu", warnings)
 
@@ -612,7 +612,7 @@ def recommend_local_tier(
         if ram_total_mb < 6500:
             warnings.append("Moins de 6,5 Go de mémoire vive détectés : la correction classique est la plus fluide.")
         else:
-            warnings.append("Mémoire vive libre faible actuellement : fermez des applications pour l'IA locale.")
+            warnings.append("Mémoire vive libre faible actuellement : ferme des applications pour l'IA locale.")
         return ("classique", "cpu", warnings)
 
     if (
@@ -707,7 +707,7 @@ def probe_hardware(
     disk_free_mb = _get_disk_free_mb(models_dir)
     if disk_free_mb and disk_free_mb < 1800 and rec_tier != "classique":
         warnings.append(
-            f"Espace disque libre faible ({_format_gb(disk_free_mb)}) : choisissez un autre disque ou la correction classique."
+            f"Espace disque libre faible ({_format_gb(disk_free_mb)}) : choisis un autre disque ou la correction classique."
         )
 
     profile = HardwareProfile(

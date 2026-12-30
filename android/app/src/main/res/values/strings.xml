@@ -4,12 +4,18 @@
     <string name="process_text_fast_label">Tux : Corriger</string>
     <string name="process_text_sheet_label">Tux : Modes…</string>
     <string name="quick_tile_label">Tuxthographe</string>
-    <string name="accessibility_service_label">Bulle Tuxthographe (Gboard)</string>
-    <string name="accessibility_service_description">Affiche une bulle discrète Tuxthographe au-dessus de Gboard dans les champs de texte pour corriger ou reformuler en 1 tap, sans changer de clavier. Aucune donnée n’est enregistrée ni envoyée hors d’un clic explicite de votre part.</string>
-    <string name="ime_label">Tuxthographe (Mini-barre)</string>
-    <string name="ime_subtype_label">Action rapide IA</string>
+    <string name="accessibility_service_label">Bulle Tuxthographe</string>
+    <string name="accessibility_service_description">Affiche une bulle discrète Tuxthographe au-dessus de ton clavier habituel dans les champs de texte pour corriger ou reformuler en 1 tap, sans changer de clavier. Aucune donnée n’est enregistrée ni envoyée hors d’un clic explicite de ta part.</string>
+    <string name="ime_label">Tuxthographe</string>
+    <string name="ime_subtype_label">Français (AZERTY / Barre d’aide)</string>
     <string name="nav_home">Accueil</string>
-    <string name="nav_api">API &amp; Modes</string>
-    <string name="nav_contexts">Contextes</string>
-    <string name="nav_updates">MàJ &amp; Debug</string>
+    <string name="nav_api">Moteur &amp; Clés</string>
+    <string name="nav_history">Historique</string>
+    <string name="nav_settings">Réglages</string>
+    <string name="simple_mode_subtitle">Compatible avec ton clavier habituel</string>
+    <string name="btn_help_ai">Aide (mon IA)</string>
+    <string name="btn_report_bug">Signaler un bug</string>
+    <string name="btn_scan_qr">Scanner le code QR du PC</string>
+    <string name="btn_review_tutorial">Revoir le tutoriel</string>
+    <string name="switch_advanced_options">Afficher les options avancées</string>
 </resources>

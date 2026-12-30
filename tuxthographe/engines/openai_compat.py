@@ -56,6 +56,21 @@ def _is_openai_token_event(ev: SSEEvent) -> bool:
     return bool(_extract_openai_delta_text(obj))
 
 
+def _is_openai_activity_event(ev: SSEEvent) -> bool:
+    obj = parse_sse_json(ev.data)
+    if obj is None:
+        return False
+    if _extract_openai_delta_text(obj):
+        return True
+    choices = obj.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return False
+    delta = choices[0].get("delta") or {}
+    if isinstance(delta, dict) and (delta.get("reasoning_content") or delta.get("reasoning")):
+        return True
+    return False
+
+
 class OpenAICompatibleEngine:
     """Wrapper persistant compatible `/chat/completions` et `/models` (SSE + HTTP/2)."""
 
@@ -178,6 +193,7 @@ class OpenAICompatibleEngine:
             ttft_timeout_s=eff_ttft,
             total_timeout_s=eff_total,
             is_token_event=_is_openai_token_event,
+            is_activity_event=_is_openai_activity_event,
         )
 
         actual_model = model_name

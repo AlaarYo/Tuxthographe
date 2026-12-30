@@ -41,6 +41,7 @@ _SAFE_NOTE_REFORMULATE = (
 )
 
 _LOADER_LOCK = threading.Lock()
+_CHECKER_LOCK = threading.Lock()
 _CHECKER_CACHE: dict[str, Any] = {}
 
 
@@ -326,10 +327,11 @@ class GrammalecteEngine:
         current = paragraph
         for _pass in range(2):
             protected_spans = [(m.start(), m.end()) for m in _PROTECTED_SPAN_RE.finditer(current)]
-            try:
-                gram_errs, spell_errs = checker.getParagraphErrors(current, bSpellSugg=True)
-            except TypeError:
-                gram_errs, spell_errs = checker.getParagraphErrors(current)
+            with _CHECKER_LOCK:
+                try:
+                    gram_errs, spell_errs = checker.getParagraphErrors(current, bSpellSugg=True)
+                except TypeError:
+                    gram_errs, spell_errs = checker.getParagraphErrors(current)
 
             edits: list[tuple[int, int, str]] = []
             occupied: list[tuple[int, int]] = []
@@ -386,7 +388,8 @@ class GrammalecteEngine:
                 suggs = err.get("aSuggestions") or []
                 if not suggs and spell_checker is not None:
                     try:
-                        raw_suggs = spell_checker.suggest(word)
+                        with _CHECKER_LOCK:
+                            raw_suggs = spell_checker.suggest(word)
                         suggs = list(raw_suggs) if raw_suggs else []
                     except Exception:
                         suggs = []

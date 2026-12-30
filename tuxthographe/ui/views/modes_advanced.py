@@ -26,6 +26,8 @@ from tuxthographe.ui.helpers import (
     _PROVIDER_LABEL_TO_ID,
     _ZERO_ID_TO_LABEL,
     _ZERO_LABEL_TO_ID,
+    option_menu_colors,
+    segmented_button_colors,
 )
 
 
@@ -46,10 +48,7 @@ class ModesAdvancedView(ctk.CTkScrollableFrame):
         seg = ctk.CTkSegmentedButton(
             self,
             values=["Correction rapide", "Reformulation"],
-            selected_color=p.accent,
-            selected_hover_color=p.accent_hover,
-            unselected_color=p.btn_secondary_bg,
-            text_color=p.text_on_accent,
+            **segmented_button_colors(p),
             command=self._switch_mode,
         )
         seg.set("Correction rapide")
@@ -58,7 +57,7 @@ class ModesAdvancedView(ctk.CTkScrollableFrame):
         self._form_card = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -69,7 +68,7 @@ class ModesAdvancedView(ctk.CTkScrollableFrame):
         beh = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -89,6 +88,7 @@ class ModesAdvancedView(ctk.CTkScrollableFrame):
             r1,
             values=[lbl for _, lbl in ZERO_SELECTION_MODES],
             command=lambda lbl: self.app.update_config_field("zero_selection_mode", _ZERO_LABEL_TO_ID.get(lbl, "smart")),
+            **option_menu_colors(p),
         )
         zmenu.set(_ZERO_ID_TO_LABEL.get(cfg.zero_selection_mode, ZERO_SELECTION_MODES[0][1]))
         zmenu.pack(side="left", fill="x", expand=True)
@@ -100,6 +100,7 @@ class ModesAdvancedView(ctk.CTkScrollableFrame):
             r2,
             values=[lbl for _, lbl in ON_WINDOW_LEFT_MODES],
             command=lambda lbl: self.app.update_config_field("on_window_left", _LEFT_LABEL_TO_ID.get(lbl, "paste_on_return")),
+            **option_menu_colors(p),
         )
         lmenu.set(_LEFT_ID_TO_LABEL.get(cfg.on_window_left, ON_WINDOW_LEFT_MODES[0][1]))
         lmenu.pack(side="left", fill="x", expand=True)
@@ -127,7 +128,7 @@ class ModesAdvancedView(ctk.CTkScrollableFrame):
         row1.pack(fill="x", padx=18, pady=4)
         ctk.CTkLabel(row1, text="Fournisseur :", width=150, anchor="w", font=(UI_FONT, 12), text_color=p.text_secondary).pack(side="left")
         prov_choices = ["Hériter du principal"] + [lbl for _, lbl in PROVIDER_CHOICES]
-        prov_menu = ctk.CTkOptionMenu(row1, values=prov_choices, width=220)
+        prov_menu = ctk.CTkOptionMenu(row1, values=prov_choices, width=220, **option_menu_colors(p))
         prov_menu.set(_PROVIDER_ID_TO_LABEL.get(mcfg.provider, "Hériter du principal") if mcfg.provider else "Hériter du principal")
         prov_menu.pack(side="left")
 
@@ -141,7 +142,7 @@ class ModesAdvancedView(ctk.CTkScrollableFrame):
         row3 = ctk.CTkFrame(self._form_card, fg_color="transparent")
         row3.pack(fill="x", padx=18, pady=4)
         ctk.CTkLabel(row3, text="Réflexion :", width=150, anchor="w", font=(UI_FONT, 12), text_color=p.text_secondary).pack(side="left")
-        pow_menu = ctk.CTkOptionMenu(row3, values=[lbl for _, lbl in POWER_LEVELS], width=220)
+        pow_menu = ctk.CTkOptionMenu(row3, values=[lbl for _, lbl in POWER_LEVELS], width=220, **option_menu_colors(p))
         pow_menu.set(_POWER_ID_TO_LABEL.get(mcfg.power_level, POWER_LEVELS[1][1]))
         pow_menu.pack(side="left")
 
@@ -179,7 +180,7 @@ class ModesAdvancedView(ctk.CTkScrollableFrame):
         # Q2.2 : Bouton explicite « Appliquer le nouveau prompt naturel » si prompt perso
         if self._current_mode == "reformulate" and cfg.has_custom_reformulate_prompt():
             copy_nat = get_style_ui_copy()["natural_style"]
-            notice = ctk.CTkFrame(self._form_card, fg_color=p.accent_subtle, corner_radius=8)
+            notice = ctk.CTkFrame(self._form_card, fg_color=p.accent_subtle, corner_radius=4)
             notice.pack(fill="x", padx=18, pady=(0, 10))
             ctk.CTkLabel(
                 notice,
@@ -212,16 +213,26 @@ class ModesAdvancedView(ctk.CTkScrollableFrame):
             mcfg.provider = "" if raw_prov == "Hériter du principal" else _PROVIDER_LABEL_TO_ID.get(raw_prov, "")
             mcfg.model = model_entry.get().strip() or mcfg.model
             mcfg.power_level = _POWER_LABEL_TO_ID.get(pow_menu.get(), mcfg.power_level)
+            invalid_fields: list[str] = []
             try:
                 mcfg.temperature = max(0.0, min(2.0, float(temp_entry.get().replace(",", "."))))
             except ValueError:
-                pass
+                temp_entry.delete(0, "end")
+                temp_entry.insert(0, str(mcfg.temperature))
+                invalid_fields.append("température")
             try:
                 mcfg.max_output_tokens = max(128, min(32768, int(tok_entry.get())))
             except ValueError:
-                pass
+                tok_entry.delete(0, "end")
+                tok_entry.insert(0, str(mcfg.max_output_tokens))
+                invalid_fields.append("tokens max")
             mcfg.system_prompt = prompt_box.get("1.0", "end-1c")
             self.app.save_and_apply_immediate()
+            if invalid_fields:
+                self.app.notify(
+                    f"Valeur invalide ignorée ({', '.join(invalid_fields)}) — valeur précédente restaurée.",
+                    "warning",
+                )
 
         ctk.CTkButton(
             self._form_card,

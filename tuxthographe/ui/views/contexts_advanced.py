@@ -9,7 +9,7 @@ import customtkinter as ctk
 
 from tuxthographe.config import ContextProfile, default_profiles
 from tuxthographe.theme import ThemePalette
-from tuxthographe.ui.helpers import UI_FONT
+from tuxthographe.ui.helpers import UI_FONT, checkbox_colors
 
 
 class ContextsAdvancedView(ctk.CTkScrollableFrame):
@@ -28,7 +28,7 @@ class ContextsAdvancedView(ctk.CTkScrollableFrame):
         opts = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -47,6 +47,7 @@ class ContextsAdvancedView(ctk.CTkScrollableFrame):
             text="Lire l'URL active du navigateur pour adapter le ton",
             variable=url_var,
             command=lambda: self.app.update_config_field("read_browser_url", url_var.get()),
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=3)
 
         title_var = tk.BooleanVar(value=bool(cfg.send_window_title_to_ai))
@@ -55,6 +56,7 @@ class ContextsAdvancedView(ctk.CTkScrollableFrame):
             text="Envoyer le titre de la fenêtre au service d'IA",
             variable=title_var,
             command=lambda: self.app.update_config_field("send_window_title_to_ai", title_var.get()),
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=3)
 
         sub_var = tk.BooleanVar(value=bool(cfg.auto_submit_ai_prompt))
@@ -63,6 +65,7 @@ class ContextsAdvancedView(ctk.CTkScrollableFrame):
             text="Valider automatiquement (Entrée) dans les chats d'IA",
             variable=sub_var,
             command=lambda: self.app.update_config_field("auto_submit_ai_prompt", sub_var.get()),
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=(3, 14))
 
         self._profiles_box = ctk.CTkFrame(self, fg_color="transparent")
@@ -96,7 +99,7 @@ class ContextsAdvancedView(ctk.CTkScrollableFrame):
             card = ctk.CTkFrame(
                 self._profiles_box,
                 fg_color=p.surface,
-                corner_radius=10,
+                corner_radius=4,
                 border_width=p.border_width,
                 border_color=p.border,
             )
@@ -136,7 +139,10 @@ class ContextsAdvancedView(ctk.CTkScrollableFrame):
                 ctk.CTkButton(bar, text="Supprimer", width=90, height=28, fg_color=p.btn_secondary_bg, text_color=p.danger_text, command=_del_prof).pack(side="right")
 
     def _add_profile(self) -> None:
-        n = len(self.app.config.profiles) + 1
+        existing = {pr.id for pr in self.app.config.profiles}
+        n = 1
+        while f"custom_{n}" in existing:
+            n += 1
         self.app.config.profiles.insert(
             max(0, len(self.app.config.profiles) - 1),
             ContextProfile(id=f"custom_{n}", label=f"Profil {n}", keywords=[], instruction=""),

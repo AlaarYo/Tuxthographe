@@ -12,11 +12,12 @@ from tuxthographe.config import AppConfig
 from tuxthographe.core.natural_style import analyze_style_metrics, get_style_ui_copy
 from tuxthographe.theme import ThemePalette
 from tuxthographe.ui.helpers import (
+    MONO_FONT,
     UI_FONT,
-    badge_colors_for_kind,
     build_keycap_row,
-    compute_engine_badge,
+    option_menu_colors,
     render_diff_into_textbox,
+    segmented_button_colors,
 )
 
 
@@ -46,58 +47,45 @@ class HomeView(ctk.CTkScrollableFrame):
         self._banner_container.pack(fill="x", padx=4, pady=(0, 8))
         self.refresh_banners()
 
-        # En-tête + badge moteur permanent
-        hdr = ctk.CTkFrame(
-            self,
-            fg_color=p.surface,
-            corner_radius=12,
-            border_width=p.border_width,
-            border_color=p.border,
-        )
-        hdr.pack(fill="x", padx=4, pady=(0, 12))
+        # En-tête sobre posé directement sur le châssis (zéro doublon de badge moteur)
+        hdr = ctk.CTkFrame(self, fg_color="transparent")
+        hdr.pack(fill="x", padx=4, pady=(0, 10))
 
         hdr_inner = ctk.CTkFrame(hdr, fg_color="transparent")
-        hdr_inner.pack(fill="x", padx=18, pady=14)
+        hdr_inner.pack(fill="x", padx=2, pady=4)
 
         left_hdr = ctk.CTkFrame(hdr_inner, fg_color="transparent")
         left_hdr.pack(side="left", fill="x", expand=True)
         ctk.CTkLabel(
             left_hdr,
-            text="Bienvenue dans Tuxthographe",
-            font=(UI_FONT, 19, "bold"),
+            text="Poste de correction",
+            font=(UI_FONT, 20, "bold"),
             text_color=p.text_primary,
             anchor="w",
         ).pack(fill="x")
 
-        self._engine_detail_lbl = ctk.CTkLabel(
+        ctk.CTkLabel(
             left_hdr,
-            text="",
+            text="Sélectionne un texte dans n'importe quelle application et déclenche un raccourci.",
             font=(UI_FONT, 12),
             text_color=p.text_secondary,
             anchor="w",
-        )
-        self._engine_detail_lbl.pack(fill="x", pady=(2, 0))
+        ).pack(fill="x", pady=(2, 0))
 
         right_hdr = ctk.CTkFrame(hdr_inner, fg_color="transparent")
         right_hdr.pack(side="right")
 
-        self._badge_frame = ctk.CTkFrame(right_hdr, corner_radius=16)
-        self._badge_frame.pack(side="left", padx=(0, 10))
-        self._badge_label = ctk.CTkLabel(
-            self._badge_frame,
-            text="",
-            font=(UI_FONT, 12, "bold"),
-        )
-        self._badge_label.pack(padx=12, pady=5)
-
         self._pause_btn = ctk.CTkButton(
             right_hdr,
             text="Mettre en pause",
-            width=136,
+            width=140,
             height=34,
-            fg_color=p.btn_secondary_bg,
-            hover_color=p.btn_secondary_hover,
-            text_color=p.btn_secondary_text,
+            corner_radius=4,
+            border_width=1,
+            border_color=p.warning_text if p.is_light else p.border_strong,
+            fg_color=p.warning_bg if p.is_light else p.btn_secondary_bg,
+            hover_color=p.surface_hover if p.is_light else p.btn_secondary_hover,
+            text_color=p.warning_text if p.is_light else p.btn_secondary_text,
             command=self.app.toggle_pause,
         )
         self._pause_btn.pack(side="left")
@@ -112,34 +100,34 @@ class HomeView(ctk.CTkScrollableFrame):
             cards_row,
             col=0,
             title="Corriger rapidement",
-            desc="Corrige les fautes en gardant exactement vos mots.",
+            desc="Corrige les fautes en gardant exactement tes mots.",
             hotkey=cfg.fast_mode.hotkey,
         )
         self._build_shortcut_card(
             cards_row,
             col=1,
             title="Reformuler naturellement",
-            desc="Rend votre texte plus fluide et clair, sans style robotique.",
+            desc="Rend ton texte plus fluide et clair, sans style robotique.",
             hotkey=cfg.reformulate_mode.hotkey,
         )
 
-        # Zone d'essai simplifiée
+        # Banc d'essai en direct (style mécanique 2000s)
         sb = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
-        sb.pack(fill="both", expand=True, padx=4, pady=(0, 12))
+        sb.pack(fill="both", expand=True, padx=4, pady=(0, 10))
 
         sb_top = ctk.CTkFrame(sb, fg_color="transparent")
-        sb_top.pack(fill="x", padx=18, pady=(14, 6))
+        sb_top.pack(fill="x", padx=16, pady=(12, 6))
         ctk.CTkLabel(
             sb_top,
-            text="Zone d'essai",
-            font=(UI_FONT, 15, "bold"),
-            text_color=p.text_primary,
+            text="BANC D'ESSAI EN DIRECT",
+            font=(MONO_FONT, 11, "bold"),
+            text_color=p.accent_text,
         ).pack(side="left")
 
         self._profile_menu: Optional[ctk.CTkOptionMenu] = None
@@ -149,9 +137,7 @@ class HomeView(ctk.CTkScrollableFrame):
                 sb_top,
                 values=profile_labels,
                 width=180,
-                fg_color=p.btn_secondary_bg,
-                button_color=p.border_strong,
-                text_color=p.btn_secondary_text,
+                **option_menu_colors(p),
             )
             self._profile_menu.set(profile_labels[0])
             self._profile_menu.pack(side="right")
@@ -159,16 +145,17 @@ class HomeView(ctk.CTkScrollableFrame):
         self._sandbox_input = ctk.CTkTextbox(
             sb,
             height=96,
+            corner_radius=3,
             font=(UI_FONT, 13),
             fg_color=p.input_bg,
             text_color=p.text_primary,
             border_width=p.border_width,
-            border_color=p.border,
+            border_color=p.border_strong,
         )
         self._sandbox_input.pack(fill="x", padx=18, pady=(0, 10))
         self._sandbox_input.insert(
             "1.0",
-            "Bonjour, je vous ecris pour savoir si on peut decalé notre reunion de demain matin.",
+            "Chacque faute d ortographe en francais et un marqeur social inportant entre les diferente classe social. Corigé ses faute floute ces différances.",
         )
 
         actions = ctk.CTkFrame(sb, fg_color="transparent")
@@ -179,6 +166,7 @@ class HomeView(ctk.CTkScrollableFrame):
             text="Corriger",
             height=36,
             width=120,
+            corner_radius=4,
             font=(UI_FONT, 13, "bold"),
             fg_color=p.accent,
             hover_color=p.accent_hover,
@@ -192,6 +180,9 @@ class HomeView(ctk.CTkScrollableFrame):
             text="Reformuler",
             height=36,
             width=120,
+            corner_radius=4,
+            border_width=1,
+            border_color=p.border,
             font=(UI_FONT, 13),
             fg_color=p.btn_secondary_bg,
             hover_color=p.btn_secondary_hover,
@@ -204,6 +195,9 @@ class HomeView(ctk.CTkScrollableFrame):
             actions,
             text="Annuler le dernier",
             height=36,
+            corner_radius=4,
+            border_width=1,
+            border_color=p.border,
             fg_color=p.btn_secondary_bg,
             hover_color=p.btn_secondary_hover,
             text_color=p.btn_secondary_text,
@@ -216,6 +210,9 @@ class HomeView(ctk.CTkScrollableFrame):
             text="Copier",
             height=36,
             width=90,
+            corner_radius=4,
+            border_width=1,
+            border_color=p.border,
             fg_color=p.btn_secondary_bg,
             hover_color=p.btn_secondary_hover,
             text_color=p.btn_secondary_text,
@@ -229,10 +226,7 @@ class HomeView(ctk.CTkScrollableFrame):
             view_row,
             values=["Voir les changements", "Texte final"],
             command=self._on_view_mode_change,
-            selected_color=p.accent,
-            selected_hover_color=p.accent_hover,
-            unselected_color=p.btn_secondary_bg,
-            text_color=p.text_on_accent,
+            **segmented_button_colors(p),
         )
         self._view_seg.set("Voir les changements")
         self._view_seg.pack(side="left")
@@ -248,11 +242,12 @@ class HomeView(ctk.CTkScrollableFrame):
         self._output_box = ctk.CTkTextbox(
             sb,
             height=110,
+            corner_radius=3,
             font=(UI_FONT, 13),
-            fg_color=p.input_bg,
+            fg_color="#FCFBF7" if p.is_light else p.input_bg,
             text_color=p.text_primary,
             border_width=p.border_width,
-            border_color=p.border,
+            border_color=p.border_strong,
         )
         self._output_box.pack(fill="both", expand=True, padx=18, pady=(0, 14))
         self._output_box.configure(state="disabled")
@@ -264,6 +259,9 @@ class HomeView(ctk.CTkScrollableFrame):
             footer,
             text="Transférer vers mon téléphone (QR)",
             height=36,
+            corner_radius=4,
+            border_width=1,
+            border_color=p.border,
             fg_color=p.btn_secondary_bg,
             hover_color=p.btn_secondary_hover,
             text_color=p.btn_secondary_text,
@@ -274,6 +272,7 @@ class HomeView(ctk.CTkScrollableFrame):
             footer,
             text="Revoir le tutoriel",
             height=36,
+            corner_radius=4,
             fg_color="transparent",
             hover_color=p.surface_hover,
             text_color=p.accent_text,
@@ -292,21 +291,32 @@ class HomeView(ctk.CTkScrollableFrame):
         hotkey: str,
     ) -> None:
         p = self._palette
+        dot_color = p.accent if col == 0 else (
+            p.warning_text if p.name == "high_contrast" else ("#A62639" if p.is_light else "#FDA4AF")
+        )
         card = ctk.CTkFrame(
             parent,
-            fg_color=p.surface,
-            corner_radius=12,
+            fg_color=p.surface_alt,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
         card.grid(row=0, column=col, sticky="nsew", padx=(0, 6) if col == 0 else (6, 0))
+        title_row = ctk.CTkFrame(card, fg_color="transparent")
+        title_row.pack(fill="x", padx=16, pady=(14, 4))
         ctk.CTkLabel(
-            card,
+            title_row,
+            text="●",
+            font=(UI_FONT, 11, "bold"),
+            text_color=dot_color,
+        ).pack(side="left", padx=(0, 6))
+        ctk.CTkLabel(
+            title_row,
             text=title,
             font=(UI_FONT, 14, "bold"),
             text_color=p.text_primary,
             anchor="w",
-        ).pack(fill="x", padx=16, pady=(14, 4))
+        ).pack(side="left", fill="x", expand=True)
         ctk.CTkLabel(
             card,
             text=desc,
@@ -328,7 +338,7 @@ class HomeView(ctk.CTkScrollableFrame):
             bar = ctk.CTkFrame(
                 self._banner_container,
                 fg_color=p.warning_bg,
-                corner_radius=10,
+                corner_radius=4,
                 border_width=p.border_width,
                 border_color=p.warning_text,
             )
@@ -366,14 +376,14 @@ class HomeView(ctk.CTkScrollableFrame):
             ubar = ctk.CTkFrame(
                 self._banner_container,
                 fg_color=p.accent_subtle,
-                corner_radius=10,
+                corner_radius=4,
                 border_width=p.border_width,
                 border_color=p.accent_text,
             )
             ubar.pack(fill="x", pady=(0, 6))
             ctk.CTkLabel(
                 ubar,
-                text=f"Nouvelle version {avail_update.latest_version} disponible.",
+                text=f"↑  Nouvelle version {avail_update.latest_version} disponible.",
                 font=(UI_FONT, 12, "bold"),
                 text_color=p.accent_text,
                 anchor="w",
@@ -389,12 +399,7 @@ class HomeView(ctk.CTkScrollableFrame):
             ).pack(side="right", padx=10, pady=7)
 
     def refresh_status(self) -> None:
-        is_paused = bool(getattr(self.app.controller, "is_paused", False))
-        badge = compute_engine_badge(self.app.config, self.app.controller, is_paused=is_paused)
-        bg, fg = badge_colors_for_kind(badge.kind, self._palette)
-        self._badge_frame.configure(fg_color=bg)
-        self._badge_label.configure(text=f"{badge.symbol}  {badge.label}", text_color=fg)
-        self._engine_detail_lbl.configure(text=badge.detail)
+        is_paused = bool(getattr(self.app.controller, "is_paused", getattr(self.app.controller, "paused", False)))
         self._pause_btn.configure(text="Reprendre" if is_paused else "Mettre en pause")
 
         undo_avail = self.app.controller.get_last_undo() is not None

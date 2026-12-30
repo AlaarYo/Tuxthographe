@@ -6,6 +6,7 @@ import base64
 import hmac
 import http.server
 import io
+import ipaddress
 import json
 import os
 import re
@@ -522,6 +523,7 @@ class LanSyncServer:
         self._expires_at = 0.0
         self._server: Optional[http.server.ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
+        self._ttl_timer: Optional[threading.Timer] = None
         self.port: int = 0
 
     @property
@@ -571,26 +573,36 @@ class LanSyncServer:
                 qs = urllib.parse.parse_qs(parsed.query)
                 candidate = (qs.get("token") or [""])[0]
 
+                should_stop = False
+                resp_status = 200
+                resp_payload: dict[str, Any] = {}
+                bundle = ""
                 with parent._lock:
                     if parent._locked_out:
-                        self._send_json(403, {"error": "locked"})
-                        return
-                    if time.monotonic() > parent._expires_at:
-                        self._send_json(410, {"error": "expired"})
-                        return
-                    if parent._consumed:
-                        self._send_json(410, {"error": "already_used"})
-                        return
-                    if not hmac.compare_digest(candidate, parent.token):
+                        resp_status = 403
+                        resp_payload = {"error": "locked"}
+                    elif time.monotonic() > parent._expires_at:
+                        resp_status = 410
+                        resp_payload = {"error": "expired"}
+                    elif parent._consumed:
+                        resp_status = 410
+                        resp_payload = {"error": "already_used"}
+                    elif not hmac.compare_digest(candidate, parent.token):
                         parent._invalid_attempts += 1
                         if parent._invalid_attempts >= MAX_LAN_INVALID_ATTEMPTS:
                             parent._locked_out = True
-                            threading.Thread(target=parent.stop, daemon=True).start()
-                        self._send_json(403, {"error": "invalid_token"})
-                        return
+                            should_stop = True
+                        resp_status = 403
+                        resp_payload = {"error": "invalid_token"}
+                    else:
+                        parent._consumed = True
+                        bundle = parent._encrypted_bundle
 
-                    parent._consumed = True
-                    bundle = parent._encrypted_bundle
+                if resp_status != 200:
+                    self._send_json(resp_status, resp_payload)
+                    if should_stop:
+                        threading.Thread(target=parent.stop, daemon=True).start()
+                    return
 
                 self._send_json(
                     200,
@@ -607,14 +619,21 @@ class LanSyncServer:
         self.port = int(self._server.server_address[1])
         self._thread = threading.Thread(target=self._server.serve_forever, name="tux-lan-sync", daemon=True)
         self._thread.start()
+        self._ttl_timer = threading.Timer(self.ttl_s + 1.0, self.stop)
+        self._ttl_timer.daemon = True
+        self._ttl_timer.start()
         return self
 
     def stop(self) -> None:
         with self._lock:
+            timer = self._ttl_timer
+            self._ttl_timer = None
             srv = self._server
             self._server = None
             thr = self._thread
             self._thread = None
+        if timer is not None:
+            timer.cancel()
         if srv is not None:
             try:
                 srv.shutdown()
@@ -651,9 +670,23 @@ def fetch_and_decrypt_lan_sync(
     if not url.startswith(("http://", "https://")):
         raise QRFormatError("URL de synchronisation Wi-Fi invalide.")
 
+    if transport is None:
+        parsed = urllib.parse.urlparse(url)
+        host = (parsed.hostname or "").strip().lower()
+        is_lan_host = host == "localhost"
+        if not is_lan_host and host:
+            try:
+                ip = ipaddress.ip_address(host)
+                is_lan_host = ip.is_private or ip.is_loopback or ip.is_link_local
+            except ValueError:
+                is_lan_host = host.endswith(".local")
+        if not is_lan_host:
+            raise QRFormatError("Synchronisation Wi-Fi refusée : l'adresse doit être sur le réseau local.")
+
     kwargs: dict[str, Any] = {
         "timeout": httpx.Timeout(timeout_s, connect=timeout_s, read=timeout_s),
         "follow_redirects": False,
+        "trust_env": False,
     }
     if transport is not None:
         kwargs["transport"] = transport
@@ -667,6 +700,11 @@ def fetch_and_decrypt_lan_sync(
     if resp.status_code != 200:
         raise QRTransferError(f"Échec de synchronisation locale (HTTP {resp.status_code}).")
 
-    data = resp.json()
+    try:
+        data = resp.json()
+    except Exception as exc:
+        raise QRFormatError("Réponse JSON de synchronisation locale invalide.") from exc
+    if not isinstance(data, dict):
+        raise QRFormatError("Réponse JSON de synchronisation locale invalide.")
     enc = str(data.get("encrypted_bundle") or "")
     return decrypt_full_bundle(enc, pin, iterations=iterations)

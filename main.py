@@ -1,4 +1,4 @@
-"""Point d'entrée principal de Tuxthographe v0.4.0 (Windows 11 / Linux NixOS)."""
+"""Point d'entrée principal de Tuxthographe v0.5.0 (Windows 11 / Linux NixOS)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,10 @@ from tuxthographe.ui import TuxthographeApp
 def _enable_dpi_awareness() -> None:
     if sys.platform != "win32":
         return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AlaarYo.Tuxthographe.Desktop")
+    except Exception:
+        pass
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
@@ -107,7 +111,20 @@ def main() -> int:
             for k in config.get_effective_api_keys(p)
         ])
         snap = tm.collect_environment_snapshot(config=config, ops_module=ops)
-        print(json.dumps(snap, ensure_ascii=False, indent=2))
+        payload_txt = json.dumps(snap, ensure_ascii=False, indent=2) + "\n"
+        if sys.stdout is not None:
+            try:
+                if hasattr(sys.stdout, "reconfigure"):
+                    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+                sys.stdout.write(payload_txt)
+                sys.stdout.flush()
+            except Exception:
+                buf = getattr(sys.stdout, "buffer", None)
+                if buf is not None:
+                    buf.write(payload_txt.encode("utf-8", errors="replace"))
+                    buf.flush()
+                else:
+                    print(json.dumps(snap, ensure_ascii=True, indent=2), flush=True)
         return 0
 
     # Si une commande IPC est passée et qu'une instance Linux tourne déjà, on lui transmet et on quitte.

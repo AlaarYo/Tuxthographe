@@ -610,10 +610,11 @@ class SingleInstanceMutex:
         handle = _kernel32.CreateMutexW(None, False, self._name)
         if not handle:
             return True
-        self._handle = handle
         if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
+            _kernel32.CloseHandle(handle)
             self.already_running = True
             return False
+        self._handle = handle
         return True
 
     def release(self) -> None:

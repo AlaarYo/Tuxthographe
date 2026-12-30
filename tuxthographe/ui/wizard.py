@@ -25,10 +25,17 @@ from tuxthographe.core.model_downloader import (
 )
 from tuxthographe.feedback_ui import _apply_window_icon
 from tuxthographe.icon_art import create_tux_icon
-from tuxthographe.llm_common import get_provider_label
+from tuxthographe.llm_common import OPENAI_COMPAT_PRESETS, detect_openai_compat_preset, get_provider_label
 from tuxthographe.theme import DARK_PALETTE, ThemePalette
-from tuxthographe.ui.helpers import UI_FONT, _TK_KEYSYM_MAP, build_keycap_row, detect_provider_from_key
-from tuxthographe.ui.modals import MeteredDownloadConfirmModal, _center_modal
+from tuxthographe.ui.helpers import (
+    UI_FONT,
+    _TK_KEYSYM_MAP,
+    build_keycap_row,
+    checkbox_colors,
+    detect_provider_from_key,
+    install_focus_rings,
+)
+from tuxthographe.ui.modals import MeteredDownloadConfirmModal, _center_modal, bring_toplevel_to_front
 
 
 class SetupWizard(ctk.CTkToplevel):
@@ -50,7 +57,8 @@ class SetupWizard(ctk.CTkToplevel):
         self.current_step = 1
         self.chosen_branch = "online"  # "online" | "offline"
         self._show_other_providers = False
-        self._selected_provider = "gemini"
+        self._selected_provider = "openai_compatible"
+        self._selected_compat_preset = "mistral"
         self._recording_for: Optional[str] = None
         self._dl_handle: Optional[DownloadHandle] = None
         self._high_contrast_active = self.app.config.theme_mode == "high_contrast"
@@ -60,8 +68,13 @@ class SetupWizard(ctk.CTkToplevel):
         self.minsize(680, 560)
         _apply_window_icon(self, ico_path)
         _center_modal(self, master, 740, 620)
+        bring_toplevel_to_front(self, master, modal=False)
         self.protocol("WM_DELETE_WINDOW", self._skip_for_now)
         self.bind("<Escape>", self._on_escape)
+        self.bind(
+            "<F1>",
+            lambda _e: self.app.open_ai_help_modal(current_screen=f"Tutoriel étape {self.current_step}"),
+        )
 
         self._logo_img = ctk.CTkImage(
             light_image=create_tux_icon("ready", size=64, show_status_dot=False),
@@ -89,7 +102,7 @@ class SetupWizard(ctk.CTkToplevel):
         self._progress.pack(side="left", padx=8, pady=12)
         self._progress.set(0.25)
 
-        ctk.CTkButton(
+        self._skip_btn = ctk.CTkButton(
             self._top_bar,
             text="Passer pour l'instant",
             height=28,
@@ -97,7 +110,8 @@ class SetupWizard(ctk.CTkToplevel):
             hover_color=p.nav_hover_bg,
             text_color=p.text_muted,
             command=self._skip_for_now,
-        ).pack(side="right", padx=14)
+        )
+        self._skip_btn.pack(side="right", padx=14)
 
         self._help_btn = ctk.CTkButton(
             self._top_bar,
@@ -152,25 +166,58 @@ class SetupWizard(ctk.CTkToplevel):
             command=self._next_step,
         )
         self._next_btn.pack(side="right", padx=18, pady=12)
+        install_focus_rings(self, p)
 
     def _toggle_accessibility_boost(self) -> None:
         self._high_contrast_active = not self._high_contrast_active
         new_theme = "high_contrast" if self._high_contrast_active else "system"
         new_scale = 1.15 if self._high_contrast_active else 1.0
-        self.app.set_theme_mode(new_theme, rebuild=False)
-        self.app.set_ui_scale(new_scale, rebuild=False)
+        self.app.set_theme_mode(new_theme, rebuild=True)
+        self.app.set_ui_scale(new_scale, rebuild=True)
         self._palette = self.app.palette
-        self.configure(fg_color=self._palette.window_bg)
+        p = self._palette
+        self.configure(fg_color=p.window_bg)
+        self._top_bar.configure(fg_color=p.sidebar_bg)
+        self._bottom.configure(fg_color=p.sidebar_bg)
+        self._step_lbl.configure(text_color=p.text_primary)
+        self._progress.configure(progress_color=p.accent)
+        self._skip_btn.configure(hover_color=p.nav_hover_bg, text_color=p.text_muted)
+        self._help_btn.configure(
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+        )
+        self._a_plus_btn.configure(
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+        )
+        self._prev_btn.configure(
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+        )
+        self._next_btn.configure(
+            fg_color=p.accent,
+            hover_color=p.accent_hover,
+            text_color=p.text_on_accent,
+        )
         self.go_to_step(self.current_step)
 
     def go_to_step(self, step: int) -> None:
         self.current_step = max(1, min(4, int(step)))
+        if self._recording_for is not None and self.current_step != 3:
+            self._recording_for = None
+            try:
+                self.unbind("<KeyPress>")
+            except Exception:
+                pass
         self._step_lbl.configure(text=f"Étape {self.current_step} / 4")
         self._progress.set(self.current_step / 4.0)
         self._prev_btn.configure(state="normal" if self.current_step > 1 else "disabled")
         self._next_btn.configure(text="Commencer" if self.current_step == 4 else "Suivant →")
 
-        if self.current_step in (2, 3):
+        if self.current_step in (2, 3, 4):
             self._help_btn.pack(side="right", padx=(0, 8))
         else:
             self._help_btn.pack_forget()
@@ -186,6 +233,7 @@ class SetupWizard(ctk.CTkToplevel):
             self._render_step3()
         else:
             self._render_step4()
+        install_focus_rings(self._body, self._palette)
 
     def _prev_step(self) -> None:
         if self.current_step > 1:
@@ -198,7 +246,9 @@ class SetupWizard(ctk.CTkToplevel):
             self._finish()
 
     def _skip_for_now(self) -> None:
-        self._cancel_download()
+        if self._recording_for is not None:
+            self._recording_for = None
+            self.unbind("<KeyPress>")
         self.app.config.wizard_completed = True
         self.app.save_and_apply_immediate()
         if callable(self._on_finished):
@@ -206,18 +256,28 @@ class SetupWizard(ctk.CTkToplevel):
         self.destroy()
 
     def _finish(self) -> None:
-        self._cancel_download()
+        if self._recording_for is not None:
+            self._recording_for = None
+            self.unbind("<KeyPress>")
         self.app.config.wizard_completed = True
         self.app.save_and_apply_immediate()
         if callable(self._on_finished):
             self._on_finished()
         self.destroy()
 
+    def destroy(self) -> None:
+        if hasattr(self.app, "unsubscribe_local_download"):
+            self.app.unsubscribe_local_download(self._on_wiz_dl_state)
+        self._recording_for = None
+        super().destroy()
+
     def _on_escape(self, _event: object = None) -> None:
         if self._recording_for is not None:
             self._recording_for = None
             self.unbind("<KeyPress>")
             self.go_to_step(3)
+        else:
+            self._skip_for_now()
 
     # ─── Étape 1 : Bienvenue & choix En ligne / Hors-ligne ───────────────────
 
@@ -237,7 +297,7 @@ class SetupWizard(ctk.CTkToplevel):
         ).pack(fill="x")
         ctk.CTkLabel(
             txt,
-            text="Corrigez et reformulez vos textes partout avec deux raccourcis clavier. Comment préférez-vous commencer ?",
+            text="Corrige et reformule tes textes partout avec deux raccourcis clavier. Comment préfères-tu commencer ?",
             font=(UI_FONT, 13),
             text_color=p.text_secondary,
             wraplength=560,
@@ -246,7 +306,7 @@ class SetupWizard(ctk.CTkToplevel):
         ).pack(fill="x", pady=(4, 0))
 
         hw = probe_hardware(models_dir=self.app.config.get_models_dir())
-        hw_box = ctk.CTkFrame(self._body, fg_color=p.surface_alt, corner_radius=8)
+        hw_box = ctk.CTkFrame(self._body, fg_color=p.surface_alt, corner_radius=4)
         hw_box.pack(fill="x", pady=(0, 14))
         ctk.CTkLabel(
             hw_box,
@@ -295,7 +355,7 @@ class SetupWizard(ctk.CTkToplevel):
             card = ctk.CTkFrame(
                 parent,
                 fg_color=p.accent_subtle if selected else p.surface,
-                corner_radius=12,
+                corner_radius=4,
                 border_width=2 if selected else p.border_width,
                 border_color=p.accent if selected else p.border,
             )
@@ -339,7 +399,7 @@ class SetupWizard(ctk.CTkToplevel):
         card = ctk.CTkFrame(
             self._body,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -347,14 +407,14 @@ class SetupWizard(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             card,
-            text="Connecter votre service d'IA en ligne",
+            text="Connecter ton service d'IA en ligne",
             font=(UI_FONT, 18, "bold"),
             text_color=p.text_primary,
             anchor="w",
         ).pack(fill="x", padx=20, pady=(18, 4))
         ctk.CTkLabel(
             card,
-            text="Choisissez Google Gemini (gratuit sans carte) ou Anthropic Claude. Votre clé reste chiffrée sur cet ordinateur.",
+            text="Choisis un service gratuit ci-dessous (Mistral, Gemini ou Groq). Ta clé reste chiffrée sur cet ordinateur.",
             font=(UI_FONT, 12),
             text_color=p.text_secondary,
             wraplength=640,
@@ -362,49 +422,60 @@ class SetupWizard(ctk.CTkToplevel):
             anchor="w",
         ).pack(fill="x", padx=20, pady=(0, 12))
 
-        # Q5.3 : Google Gemini et Anthropic Claude affichés côte à côte
+        # Ordre choisi : Mistral, Gemini, Groq (gratuits) puis section payante repliée (Claude / OpenAI)
         prov_grid = ctk.CTkFrame(card, fg_color="transparent")
-        prov_grid.pack(fill="x", padx=20, pady=(0, 14))
-        prov_grid.grid_columnconfigure((0, 1), weight=1, uniform="prov")
+        prov_grid.pack(fill="x", padx=20, pady=(0, 12))
+        prov_grid.grid_columnconfigure((0, 1, 2), weight=1, uniform="prov")
+
+        def _is_selected(pid: str, preset: str) -> bool:
+            if pid == "openai_compatible":
+                return self._selected_provider == "openai_compatible" and self._selected_compat_preset == preset
+            return self._selected_provider == pid
 
         def _build_provider_card(
+            parent: tk.Misc,
+            *,
             col: int,
             pid: str,
+            preset: str,
             title: str,
             desc: str,
             open_label: str,
             url: str,
+            short_name: str,
+            use_grid: bool = True,
         ) -> ctk.CTkFrame:
-            selected = self._selected_provider == pid
+            selected = _is_selected(pid, preset)
             box = ctk.CTkFrame(
-                prov_grid,
+                parent,
                 fg_color=p.accent_subtle if selected else p.surface_alt,
-                corner_radius=10,
+                corner_radius=4,
                 border_width=2 if selected else p.border_width,
                 border_color=p.accent if selected else p.border,
             )
-            box.grid(row=0, column=col, sticky="nsew", padx=(0, 6) if col == 0 else (6, 0))
+            if use_grid:
+                box.grid(row=0, column=col, sticky="nsew", padx=(0, 5) if col == 0 else ((5, 0) if col == 2 else 5))
+            else:
+                box.pack(side="left", fill="both", expand=True, padx=(0, 6) if col == 0 else (6, 0), pady=8)
             ctk.CTkLabel(
                 box,
                 text=("✓  " if selected else "") + title,
-                font=(UI_FONT, 14, "bold"),
+                font=(UI_FONT, 13, "bold"),
                 text_color=p.accent_text if selected else p.text_primary,
                 anchor="w",
-            ).pack(fill="x", padx=14, pady=(12, 3))
+                wraplength=185 if use_grid else 250,
+                justify="left",
+            ).pack(fill="x", padx=12, pady=(12, 3))
             ctk.CTkLabel(
                 box,
                 text=desc,
                 font=(UI_FONT, 11),
                 text_color=p.text_secondary,
-                wraplength=260,
+                wraplength=185 if use_grid else 250,
                 justify="left",
                 anchor="w",
-            ).pack(fill="x", padx=14, pady=(0, 10))
-            btn_label = "✓ Gemini choisi" if (selected and pid == "gemini") else (
-                "✓ Claude choisi" if (selected and pid == "claude") else (
-                    "Choisir Gemini" if pid == "gemini" else "Choisir Claude"
-                )
-            )
+            ).pack(fill="x", padx=12, pady=(0, 10))
+            btn_label = f"✓ {short_name} choisi" if selected else f"Choisir {short_name}"
             ctk.CTkButton(
                 box,
                 text=btn_label,
@@ -412,8 +483,8 @@ class SetupWizard(ctk.CTkToplevel):
                 fg_color=p.accent if selected else p.btn_secondary_bg,
                 hover_color=p.accent_hover if selected else p.btn_secondary_hover,
                 text_color=p.text_on_accent if selected else p.btn_secondary_text,
-                command=lambda p_id=pid: self._select_wiz_provider(p_id),
-            ).pack(fill="x", padx=14, pady=(0, 6))
+                command=lambda p_id=pid, pr=preset: self._select_wiz_provider(p_id, pr),
+            ).pack(fill="x", padx=12, pady=(0, 6))
             ctk.CTkButton(
                 box,
                 text=open_label,
@@ -422,29 +493,51 @@ class SetupWizard(ctk.CTkToplevel):
                 hover_color=p.surface_hover,
                 text_color=p.accent_text,
                 command=lambda u=url: webbrowser.open(u),
-            ).pack(fill="x", padx=14, pady=(0, 10))
+            ).pack(fill="x", padx=12, pady=(0, 10))
             return box
 
+        mistral_p = OPENAI_COMPAT_PRESETS["mistral"]
+        groq_p = OPENAI_COMPAT_PRESETS["groq"]
+        openai_p = OPENAI_COMPAT_PRESETS["openai"]
+
+        self._mistral_card = _build_provider_card(
+            prov_grid,
+            col=0,
+            pid="openai_compatible",
+            preset="mistral",
+            title="1. Mistral AI\n(gratuit · RGPD)",
+            desc=mistral_p["privacy_note"],
+            open_label="Ouvrir Mistral ↗",
+            url=mistral_p["console_url"],
+            short_name="Mistral",
+        )
         self._gemini_card = _build_provider_card(
-            0,
-            "gemini",
-            "Google Gemini (gratuit)",
-            "Clé gratuite sans carte bancaire via Google AI Studio.",
-            "Ouvrir Google AI Studio",
-            "https://aistudio.google.com/apikey",
+            prov_grid,
+            col=1,
+            pid="gemini",
+            preset="",
+            title="2. Google Gemini\n(gratuit sans carte)",
+            desc="Gratuit sans carte, mais Google peut utiliser tes textes gratuits pour entraîner ses modèles.",
+            open_label="Ouvrir AI Studio ↗",
+            url="https://aistudio.google.com/apikey",
+            short_name="Gemini",
         )
-        self._claude_card = _build_provider_card(
-            1,
-            "claude",
-            "Anthropic Claude",
-            "Excellente plume française via la console Anthropic.",
-            "Ouvrir Anthropic Console",
-            "https://console.anthropic.com/settings/keys",
+        self._groq_card = _build_provider_card(
+            prov_grid,
+            col=2,
+            pid="openai_compatible",
+            preset="groq",
+            title="3. Groq\n(gratuit · vie privée)",
+            desc=groq_p["privacy_note"],
+            open_label="Ouvrir Groq ↗",
+            url=groq_p["console_url"],
+            short_name="Groq",
         )
+        self._claude_card: Optional[ctk.CTkFrame] = None
 
         ctk.CTkLabel(
             card,
-            text="2. Collez votre clé ci-dessous :",
+            text="Colle ta clé ci-dessous :",
             font=(UI_FONT, 13, "bold"),
             text_color=p.text_primary,
             anchor="w",
@@ -454,7 +547,7 @@ class SetupWizard(ctk.CTkToplevel):
         entry_row.pack(fill="x", padx=20, pady=(0, 6))
         self._wiz_key_entry = ctk.CTkEntry(
             entry_row,
-            placeholder_text="Collez votre clé (AIza…, sk-ant-…, gsk_…, sk-…)",
+            placeholder_text="Colle ta clé (Mistral, AIza…, gsk_…, sk-ant-…, sk-…)",
             show="•",
             height=38,
             fg_color=p.input_bg,
@@ -487,10 +580,14 @@ class SetupWizard(ctk.CTkToplevel):
         )
         self._wiz_key_status.pack(fill="x", padx=20, pady=(4, 10))
 
-        # Lien discret repliable pour OpenAI / Mistral / Groq (Q5.3)
+        # Section secondaire repliable pour les services payants (Claude / OpenAI)
         toggle_other = ctk.CTkButton(
             card,
-            text="▾ Masquer les autres services" if self._show_other_providers else "▸ J'ai une autre clé (OpenAI / Mistral / Groq)",
+            text=(
+                "▾ Masquer les services payants"
+                if self._show_other_providers
+                else "▸ Services payants (Claude / OpenAI — carte bancaire requise)"
+            ),
             height=28,
             fg_color="transparent",
             hover_color=p.surface_hover,
@@ -501,24 +598,43 @@ class SetupWizard(ctk.CTkToplevel):
         toggle_other.pack(anchor="w", padx=16, pady=(0, 8))
 
         if self._show_other_providers:
-            other_box = ctk.CTkFrame(card, fg_color=p.surface_alt, corner_radius=8)
-            other_box.pack(fill="x", padx=20, pady=(0, 16))
-            selected_oai = self._selected_provider == "openai_compatible"
-            ctk.CTkButton(
-                other_box,
-                text=("✓ " if selected_oai else "") + "OpenAI / Mistral / Groq / OpenRouter",
-                height=30,
-                fg_color=p.accent if selected_oai else p.btn_secondary_bg,
-                text_color=p.text_on_accent if selected_oai else p.btn_secondary_text,
-                command=lambda: self._select_wiz_provider("openai_compatible"),
-            ).pack(side="left", padx=8, pady=10)
+            paid_box = ctk.CTkFrame(card, fg_color="transparent")
+            paid_box.pack(fill="x", padx=20, pady=(0, 14))
+            self._claude_card = _build_provider_card(
+                paid_box,
+                col=0,
+                pid="claude",
+                preset="",
+                title="Anthropic Claude (payant)",
+                desc="Carte bancaire requise (5 $ minimum). Très bonne plume française.",
+                open_label="Ouvrir Anthropic Console ↗",
+                url="https://console.anthropic.com/settings/keys",
+                short_name="Claude",
+                use_grid=False,
+            )
+            _build_provider_card(
+                paid_box,
+                col=1,
+                pid="openai_compatible",
+                preset="openai",
+                title="OpenAI (payant)",
+                desc=openai_p["privacy_note"],
+                open_label="Ouvrir OpenAI ↗",
+                url=openai_p["console_url"],
+                short_name="OpenAI",
+                use_grid=False,
+            )
 
     def _toggle_other_providers(self) -> None:
         self._show_other_providers = not self._show_other_providers
         self.go_to_step(2)
 
-    def _select_wiz_provider(self, pid: str) -> None:
+    def _select_wiz_provider(self, pid: str, preset: str = "") -> None:
         self._selected_provider = pid
+        if pid == "openai_compatible":
+            self._selected_compat_preset = preset or "mistral"
+        else:
+            self._selected_compat_preset = ""
         self.go_to_step(2)
 
     def _on_wiz_key_typing(self, _event: object = None) -> None:
@@ -527,23 +643,68 @@ class SetupWizard(ctk.CTkToplevel):
         if det is not None:
             pid, hint = det
             self._selected_provider = pid
+            if pid == "openai_compatible":
+                p_id = detect_openai_compat_preset(raw)
+                if p_id:
+                    self._selected_compat_preset = p_id
             self._wiz_key_status.configure(text=f"✓ {hint}", text_color=self._palette.accent_text)
 
     def _save_and_test_wiz_key(self) -> None:
         raw = self._wiz_key_entry.get().strip()
         if not raw:
-            self._wiz_key_status.configure(text="Collez une clé d'abord.", text_color=self._palette.warning_text)
+            self._wiz_key_status.configure(text="Colle une clé d'abord.", text_color=self._palette.warning_text)
             return
         det = detect_provider_from_key(raw)
         pid = det[0] if det else self._selected_provider
         self._selected_provider = pid
         self.app.config.add_provider_api_key(pid, raw)
-        self.app.config.apply_provider_defaults(pid, force_models=False)
+        preset_id = ""
+        if pid == "openai_compatible":
+            preset_id = detect_openai_compat_preset(raw) or self._selected_compat_preset
+        if pid == "openai_compatible" and preset_id:
+            self.app.config.apply_openai_compat_preset(preset_id, force_models=True)
+            short_lbl = OPENAI_COMPAT_PRESETS[preset_id]["short_label"]
+        else:
+            self.app.config.apply_provider_defaults(pid, force_models=False, api_key=raw)
+            short_lbl = get_provider_label(pid, short=True)
         self.app.save_and_apply_immediate()
         self._wiz_key_status.configure(
-            text=f"✓ Clé {get_provider_label(pid, short=True)} validée et enregistrée !",
+            text=f"✓ Clé {short_lbl} validée et enregistrée !",
             text_color=self._palette.success_text,
         )
+        # Sur un vrai poste (hors mocks de tests), lance aussi un test réseau non bloquant
+        if getattr(self.app.controller, "_is_real_ops", False) is True and hasattr(
+            self.app.controller, "test_connection_async"
+        ):
+            self._wiz_key_status.configure(
+                text=f"✓ Clé {short_lbl} enregistrée — vérification en cours…",
+                text_color=self._palette.accent_text,
+            )
+
+            def _on_test_done(ok: bool, msg: str) -> None:
+                def _apply() -> None:
+                    try:
+                        if not self.winfo_exists() or not self._wiz_key_status.winfo_exists():
+                            return
+                        if ok:
+                            self._wiz_key_status.configure(
+                                text=f"✓ Clé {short_lbl} validée et enregistrée !",
+                                text_color=self._palette.success_text,
+                            )
+                        else:
+                            self._wiz_key_status.configure(
+                                text=f"✓ Clé enregistrée — vérification : {msg[:90]}",
+                                text_color=self._palette.warning_text,
+                            )
+                    except Exception:
+                        pass
+
+                if hasattr(self.app, "post_ui"):
+                    self.app.post_ui(_apply)
+                elif hasattr(self.app, "ui_queue"):
+                    self.app.ui_queue.put(("run_ui", _apply))
+
+            self.app.controller.test_connection_async(_on_test_done, api_key=raw, provider=pid)
 
     def _render_step2_offline(self) -> None:
         p = self._palette
@@ -553,7 +714,7 @@ class SetupWizard(ctk.CTkToplevel):
         card = ctk.CTkFrame(
             self._body,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -575,7 +736,7 @@ class SetupWizard(ctk.CTkToplevel):
             anchor="w",
         ).pack(fill="x", padx=20, pady=(0, 10))
 
-        s_row = ctk.CTkFrame(card, fg_color=p.surface_alt, corner_radius=8)
+        s_row = ctk.CTkFrame(card, fg_color=p.surface_alt, corner_radius=4)
         s_row.pack(fill="x", padx=20, pady=(0, 12))
         usage = get_storage_usage(cfg.get_models_dir())
         ctk.CTkLabel(
@@ -597,42 +758,94 @@ class SetupWizard(ctk.CTkToplevel):
 
         self._wiz_dl_lbl = ctk.CTkLabel(card, text="", font=(UI_FONT, 12), text_color=p.accent_text, anchor="w")
         self._wiz_dl_bar = ctk.CTkProgressBar(card, progress_color=p.accent)
+        if hasattr(self.app, "subscribe_local_download"):
+            self.app.subscribe_local_download(self._on_wiz_dl_state)
+            self._on_wiz_dl_state(self.app.get_local_download_state())
 
         manifest = load_models_manifest()
-        visible = [m for m in get_manifest_models(manifest=manifest) if not m.get("advanced_only", False)]
+        all_visible = [m for m in get_manifest_models(manifest=manifest) if not m.get("advanced_only", False)]
+        local_ai = getattr(self.app.controller, "local_ai", None)
+        installed_ids = {m["id"] for m in (local_ai.get_installed_models() if local_ai is not None else [])}
+
+        if not cfg.advanced_mode and hw.recommended_tier == "classique":
+            visible = [m for m in all_visible if m.get("tier") == "classique" or m.get("engine_kind") == "classic_no_ai"]
+            ctk.CTkLabel(
+                card,
+                text=(
+                    "Ton ordinateur dispose de peu de mémoire vive : la correction classique (sans IA) "
+                    "est recommandée pour rester rapide. D'autres modèles restent accessibles dans les options avancées."
+                ),
+                font=(UI_FONT, 11),
+                text_color=p.text_muted,
+                wraplength=640,
+                justify="left",
+                anchor="w",
+            ).pack(fill="x", padx=20, pady=(0, 8))
+        elif not cfg.advanced_mode:
+            ram_gb = (hw.ram_total_mb / 1024.0) if hw.ram_total_mb > 0 else 16.0
+            visible = [
+                m
+                for m in all_visible
+                if m.get("engine_kind") == "classic_no_ai"
+                or m.get("tier") == hw.recommended_tier
+                or float(m.get("min_ram_gb", 0) or 0) <= ram_gb + 0.5
+            ]
+        else:
+            visible = all_visible
+
         for entry in visible:
             mid = str(entry.get("id", ""))
+            tier = str(entry.get("tier", ""))
             is_classic = entry.get("engine_kind") == "classic_no_ai"
+            is_reco = tier == hw.recommended_tier
+            installed = mid in installed_ids
             label = str(entry.get("name") or entry.get("label") or mid)
             size_lbl = format_bytes_fr(int(entry.get("size_bytes", 0) or 0))
-            box = ctk.CTkFrame(card, fg_color=p.surface_alt, corner_radius=8)
+            box = ctk.CTkFrame(
+                card,
+                fg_color=p.surface_alt,
+                corner_radius=4,
+                border_width=p.border_width if is_reco else 0,
+                border_color=p.accent_text if is_reco else p.border,
+            )
             box.pack(fill="x", padx=20, pady=4)
             txt = ctk.CTkFrame(box, fg_color="transparent")
             txt.pack(side="left", fill="x", expand=True, padx=12, pady=10)
+            title_lbl = f"{label} (sans IA)" if (is_classic and "sans ia" not in label.lower()) else label
+            if is_reco:
+                title_lbl = f"{title_lbl}  ★ Recommandé pour ce PC"
             ctk.CTkLabel(
                 txt,
-                text=f"{label} (sans IA)" if (is_classic and "sans ia" not in label.lower()) else label,
+                text=title_lbl,
                 font=(UI_FONT, 13, "bold"),
                 text_color=p.text_primary,
                 anchor="w",
             ).pack(fill="x")
             ctk.CTkLabel(
                 txt,
-                text=f"{size_lbl} · " + ("Orthographe/grammaire uniquement." if is_classic else "IA locale sur votre PC."),
+                text=f"{size_lbl} · " + ("Orthographe/grammaire uniquement." if is_classic else "IA locale sur ton PC."),
                 font=(UI_FONT, 11),
                 text_color=p.text_secondary,
                 anchor="w",
             ).pack(fill="x")
-            ctk.CTkButton(
-                box,
-                text="Installer",
-                width=110,
-                height=32,
-                fg_color=p.accent,
-                hover_color=p.accent_hover,
-                text_color=p.text_on_accent,
-                command=lambda m=mid, l=label, s=size_lbl: self._start_wiz_install(m, l, s),
-            ).pack(side="right", padx=12)
+            if installed:
+                ctk.CTkLabel(
+                    box,
+                    text="✓ Installé",
+                    font=(UI_FONT, 12, "bold"),
+                    text_color=p.success_text,
+                ).pack(side="right", padx=14)
+            else:
+                ctk.CTkButton(
+                    box,
+                    text="Installer",
+                    width=110,
+                    height=32,
+                    fg_color=p.accent if (is_reco or is_classic) else p.btn_secondary_bg,
+                    hover_color=p.accent_hover if (is_reco or is_classic) else p.btn_secondary_hover,
+                    text_color=p.text_on_accent if (is_reco or is_classic) else p.btn_secondary_text,
+                    command=lambda m=mid, l=label, s=size_lbl: self._start_wiz_install(m, l, s),
+                ).pack(side="right", padx=12)
 
         ctk.CTkLabel(card, text="", height=8).pack()
 
@@ -642,66 +855,34 @@ class SetupWizard(ctk.CTkToplevel):
             self.app.update_config_field("local_models_dir", str(Path(chosen)))
             self.go_to_step(2)
 
+    def _on_wiz_dl_state(self, state: dict[str, Any]) -> None:
+        try:
+            if not self.winfo_exists() or self.current_step != 2 or self.chosen_branch != "offline":
+                return
+            if not hasattr(self, "_wiz_dl_lbl") or not self._wiz_dl_lbl.winfo_exists():
+                return
+            if state.get("active"):
+                self._wiz_dl_lbl.pack(fill="x", padx=20, pady=(4, 2))
+                self._wiz_dl_bar.pack(fill="x", padx=20, pady=(0, 10))
+                self._wiz_dl_bar.set(max(0.0, min(1.0, float(state.get("percent", 0.0)) / 100.0)))
+                self._wiz_dl_lbl.configure(
+                    text=str(state.get("status_text") or "Téléchargement…"),
+                    text_color=self._palette.accent_text,
+                )
+            elif state.get("status") == "completed":
+                self.go_to_step(2)
+        except Exception:
+            pass
+
     def _start_wiz_install(self, model_id: str, label: str, size_label: str, *, allow_metered: bool = False) -> None:
-        local_ai = getattr(self.app.controller, "local_ai", None)
-        if local_ai is None or self._dl_handle is not None:
-            return
-        handle = DownloadHandle()
-        self._dl_handle = handle
-        self._wiz_dl_lbl.pack(fill="x", padx=20, pady=(4, 2))
-        self._wiz_dl_bar.pack(fill="x", padx=20, pady=(0, 10))
-        self._wiz_dl_bar.set(0.0)
-        self._wiz_dl_lbl.configure(text=f"Installation de {label}…")
-
-        def _prog(pr: DownloadProgress) -> None:
-            def _ui() -> None:
-                try:
-                    self._wiz_dl_bar.set(max(0.0, min(1.0, pr.percent / 100.0)))
-                    self._wiz_dl_lbl.configure(text=f"{label} : {pr.percent:.0f} %")
-                except Exception:
-                    pass
-            self.after(0, _ui)
-
-        def _worker() -> None:
-            try:
-                local_ai.install_tier(model_id, allow_metered=allow_metered, handle=handle, on_progress=_prog)
-                self.after(0, lambda: self._on_wiz_install_done(label))
-            except MeteredConnectionBlockedError:
-                def _ask() -> None:
-                    self._dl_handle = None
-                    MeteredDownloadConfirmModal(
-                        self,
-                        item_label=label,
-                        size_label=size_label,
-                        palette=self._palette,
-                        ico_path=self.app.ico_path,
-                        on_confirm=lambda: self._start_wiz_install(model_id, label, size_label, allow_metered=True),
-                    )
-                self.after(0, _ask)
-            except Exception as exc:
-                self.after(0, lambda: self._on_wiz_install_err(str(exc)))
-
-        threading.Thread(target=_worker, daemon=True).start()
-
-    def _on_wiz_install_done(self, label: str) -> None:
-        self._dl_handle = None
-        try:
-            self._wiz_dl_lbl.configure(text=f"✓ {label} installé !", text_color=self._palette.success_text)
-        except Exception:
-            pass
-        self.app.refresh_all_status()
-
-    def _on_wiz_install_err(self, msg: str) -> None:
-        self._dl_handle = None
-        try:
-            self._wiz_dl_lbl.configure(text=f"Interrompu : {msg[:90]}", text_color=self._palette.warning_text)
-        except Exception:
-            pass
-
-    def _cancel_download(self) -> None:
-        if self._dl_handle is not None:
-            self._dl_handle.cancel()
-            self._dl_handle = None
+        if hasattr(self.app, "start_local_model_download"):
+            self.app.start_local_model_download(
+                model_id,
+                label,
+                size_label,
+                allow_metered=allow_metered,
+                dialog_parent=self,
+            )
 
     # ─── Étape 3 : Raccourcis clavier visuels FR & démarrage auto ────────────
 
@@ -711,21 +892,21 @@ class SetupWizard(ctk.CTkToplevel):
         card = ctk.CTkFrame(
             self._body,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
         card.pack(fill="x", pady=6)
         ctk.CTkLabel(
             card,
-            text="Vos deux raccourcis clavier",
+            text="Tes deux raccourcis clavier",
             font=(UI_FONT, 18, "bold"),
             text_color=p.text_primary,
             anchor="w",
         ).pack(fill="x", padx=20, pady=(18, 4))
         ctk.CTkLabel(
             card,
-            text="Sélectionnez un texte n'importe où (mail, navigateur, chat…) puis pressez l'un de ces raccourcis.",
+            text="Sélectionne un texte n'importe où (mail, navigateur, chat…) puis presse l'un de ces raccourcis.",
             font=(UI_FONT, 12),
             text_color=p.text_secondary,
             wraplength=640,
@@ -737,11 +918,11 @@ class SetupWizard(ctk.CTkToplevel):
             ("fast", "Correction rapide", cfg.fast_mode.hotkey),
             ("reformulate", "Reformulation naturelle", cfg.reformulate_mode.hotkey),
         ]:
-            row = ctk.CTkFrame(card, fg_color=p.surface_alt, corner_radius=8)
+            row = ctk.CTkFrame(card, fg_color=p.surface_alt, corner_radius=4)
             row.pack(fill="x", padx=20, pady=6)
             ctk.CTkLabel(row, text=title, font=(UI_FONT, 13, "bold"), text_color=p.text_primary, width=190, anchor="w").pack(side="left", padx=14, pady=12)
             build_keycap_row(row, hotkey, p, font_size=12).pack(side="left", padx=6)
-            lbl = "Appuyez sur vos touches…" if self._recording_for == mode_name else "Modifier"
+            lbl = "Appuie sur tes touches…" if self._recording_for == mode_name else "Modifier"
             ctk.CTkButton(
                 row,
                 text=lbl,
@@ -753,25 +934,38 @@ class SetupWizard(ctk.CTkToplevel):
             ).pack(side="right", padx=14)
 
         if sys.platform.startswith("linux"):
-            snips = platform_ops.get_wayland_hotkey_snippets()
+            snips = platform_ops.get_wayland_hotkey_snippets(
+                cfg.fast_mode.hotkey,
+                cfg.reformulate_mode.hotkey,
+                cfg.feedback_hotkey,
+            )
             if snips:
-                wbox = ctk.CTkFrame(card, fg_color=p.accent_subtle, corner_radius=8)
+                wbox = ctk.CTkFrame(card, fg_color=p.accent_subtle, corner_radius=4)
                 wbox.pack(fill="x", padx=20, pady=(10, 4))
                 ctk.CTkLabel(
                     wbox,
-                    text="Sous Linux Wayland, vous pouvez copier la commande de raccourci système si nécessaire :",
+                    text="Sous Linux Wayland, tu peux copier la commande de raccourci système si nécessaire :",
                     font=(UI_FONT, 11, "bold"),
                     text_color=p.accent_text,
                     anchor="w",
                 ).pack(fill="x", padx=12, pady=(8, 4))
                 sample = next(iter(snips.values()))
+
+                def _copy_wayland(s: str = sample) -> None:
+                    if hasattr(self.app, "copy_to_clipboard"):
+                        self.app.copy_to_clipboard(s)
+                    else:
+                        self.clipboard_clear()
+                        self.clipboard_append(s)
+
                 ctk.CTkButton(
                     wbox,
-                    text="Copier le snippet Wayland",
+                    text="Copier la commande Wayland",
                     height=28,
                     fg_color=p.btn_secondary_bg,
+                    hover_color=p.btn_secondary_hover,
                     text_color=p.btn_secondary_text,
-                    command=lambda s=sample: (self.clipboard_clear(), self.clipboard_append(s)),
+                    command=_copy_wayland,
                 ).pack(anchor="w", padx=12, pady=(0, 8))
 
         auto_var = tk.BooleanVar(value=bool(get_autostart() or cfg.start_with_windows))
@@ -786,6 +980,7 @@ class SetupWizard(ctk.CTkToplevel):
             text="Lancer Tuxthographe automatiquement au démarrage de l'ordinateur",
             variable=auto_var,
             command=_toggle_auto,
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=20, pady=(14, 18))
 
     def _start_hotkey_capture(self, mode_name: str) -> None:
@@ -826,21 +1021,21 @@ class SetupWizard(ctk.CTkToplevel):
         card = ctk.CTkFrame(
             self._body,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
         card.pack(fill="x", pady=6)
         ctk.CTkLabel(
             card,
-            text="Faites un essai en direct !",
+            text="Fais un essai en direct !",
             font=(UI_FONT, 18, "bold"),
             text_color=p.text_primary,
             anchor="w",
         ).pack(fill="x", padx=20, pady=(18, 4))
         ctk.CTkLabel(
             card,
-            text="Testez sur la phrase ci-dessous (avec un bouton ou directement avec votre raccourci clavier).",
+            text="Teste sur la phrase ci-dessous (avec un bouton ou directement avec ton raccourci clavier).",
             font=(UI_FONT, 12),
             text_color=p.text_secondary,
             anchor="w",
@@ -856,7 +1051,7 @@ class SetupWizard(ctk.CTkToplevel):
             border_color=p.border,
         )
         self._trial_box.pack(fill="x", padx=20, pady=(0, 10))
-        self._trial_box.insert("1.0", "Salu, ont ce retrouve demain vers 10h pour le cafe ?")
+        self._trial_box.insert("1.0", "Chacque faute d ortographe en francais et un marqeur social inportant entre les diferente classe social. Corigé ses faute floute ces différances.")
 
         btn_row = ctk.CTkFrame(card, fg_color="transparent")
         btn_row.pack(fill="x", padx=20, pady=(0, 8))
@@ -882,13 +1077,13 @@ class SetupWizard(ctk.CTkToplevel):
         self._trial_status = ctk.CTkLabel(card, text="", font=(UI_FONT, 12), text_color=p.text_secondary, anchor="w")
         self._trial_status.pack(fill="x", padx=20, pady=(0, 12))
 
-        tip = ctk.CTkFrame(card, fg_color=p.surface_alt, corner_radius=8)
+        tip = ctk.CTkFrame(card, fg_color=p.surface_alt, corner_radius=4)
         tip.pack(fill="x", padx=20, pady=(0, 12))
         ctk.CTkLabel(
             tip,
             text=(
-                "Astuce : quand vous fermez la fenêtre (✕), Tuxthographe continue discrètement "
-                "près de l'horloge en bas à droite. Cliquez sur son icône pour le rouvrir."
+                "Astuce : quand tu fermes la fenêtre (✕), Tuxthographe continue discrètement "
+                "près de l'horloge en bas à droite. Clique sur son icône pour le rouvrir."
             ),
             font=(UI_FONT, 12),
             text_color=p.text_secondary,
@@ -916,17 +1111,38 @@ class SetupWizard(ctk.CTkToplevel):
         def _worker() -> None:
             try:
                 res = self.app.controller.run_sandbox_test(text, mode_name, "default", config_override=self.app.config)
+                res_text = res.text
+
                 def _ok() -> None:
-                    self._trial_box.delete("1.0", "end")
-                    self._trial_box.insert("1.0", res.text)
-                    self._trial_status.configure(text="✓ Parfait ! Ça fonctionne.", text_color=self._palette.success_text)
-                self.after(0, _ok)
+                    try:
+                        if not self.winfo_exists() or not self._trial_box.winfo_exists() or not self._trial_status.winfo_exists():
+                            return
+                        self._trial_box.delete("1.0", "end")
+                        self._trial_box.insert("1.0", res_text)
+                        self._trial_status.configure(text="✓ Parfait ! Ça fonctionne.", text_color=self._palette.success_text)
+                    except Exception:
+                        pass
+
+                if hasattr(self.app, "post_ui"):
+                    self.app.post_ui(_ok)
+                elif hasattr(self.app, "ui_queue"):
+                    self.app.ui_queue.put(("run_ui", _ok))
             except Exception as exc:
-                self.after(
-                    0,
-                    lambda: self._trial_status.configure(
-                        text=f"! {str(exc)[:110]}", text_color=self._palette.warning_text
-                    ),
-                )
+                err_msg = str(exc)
+
+                def _err(msg: str = err_msg) -> None:
+                    try:
+                        if not self.winfo_exists() or not self._trial_status.winfo_exists():
+                            return
+                        self._trial_status.configure(
+                            text=f"! {msg[:110]}", text_color=self._palette.warning_text
+                        )
+                    except Exception:
+                        pass
+
+                if hasattr(self.app, "post_ui"):
+                    self.app.post_ui(_err)
+                elif hasattr(self.app, "ui_queue"):
+                    self.app.ui_queue.put(("run_ui", _err))
 
         threading.Thread(target=_worker, daemon=True).start()

@@ -7,7 +7,8 @@ import fr.tuxthographe.android.core.HistoryEntry
 import fr.tuxthographe.android.databinding.ItemHistoryBinding
 
 class HistoryAdapter(
-    private val onCopyClick: (String) -> Unit,
+    private val onCopyCorrected: (String) -> Unit,
+    private val onCopyOriginal: (String) -> Unit = {},
 ) : RecyclerView.Adapter<HistoryAdapter.ViewHolder>() {
 
     private val items = mutableListOf<HistoryEntry>()
@@ -31,12 +32,13 @@ class HistoryAdapter(
 
     inner class ViewHolder(private val binding: ItemHistoryBinding) : RecyclerView.ViewHolder(binding.root) {
         fun bind(entry: HistoryEntry) {
-            val modeTag = if (entry.modeName == "reformulate") "Reform." else "Rapide"
+            val modeTag = if (entry.modeName == "reformulate") "Reformulation" else "Correction"
             val app = entry.appSource.ifBlank { entry.profileLabel }
-            binding.tvHistHeader.text = "$modeTag · $app · ${entry.model} · ${entry.latencyMs} ms"
+            binding.tvHistHeader.text = "$modeTag · $app"
             binding.tvHistOriginal.text = "Avant : ${entry.originalText}"
             binding.tvHistCorrected.text = "Après : ${entry.correctedText}"
-            binding.btnHistCopy.setOnClickListener { onCopyClick(entry.correctedText) }
+            binding.btnHistCopy.setOnClickListener { onCopyCorrected(entry.correctedText) }
+            binding.tvHistOriginal.setOnClickListener { onCopyOriginal(entry.originalText) }
         }
     }
 }

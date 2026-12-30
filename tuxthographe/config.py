@@ -8,6 +8,7 @@ import ctypes.wintypes as wintypes
 import json
 import os
 import sys
+import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -23,9 +24,11 @@ from tuxthographe.core.privacy import (
     DEFAULT_PRIVACY_BLACKLIST_KEYWORDS,
 )
 from tuxthographe.llm_common import (
+    OPENAI_COMPAT_PRESETS,
     PROVIDER_ORDER,
     PROVIDER_SPECS,
     default_models_for_provider,
+    detect_openai_compat_preset,
     model_looks_like_provider,
     normalize_provider_id,
 )
@@ -592,7 +595,7 @@ class AppConfig:
     request_timeout_reformulate_s: int = 35
     show_toast: bool = True
     start_with_windows: bool = False
-    theme_mode: str = "system"
+    theme_mode: str = "light"
     ui_scale: float = 1.0
     toast_duration_scale: float = 1.0
     sound_feedback: bool = False
@@ -631,7 +634,7 @@ class AppConfig:
     def __post_init__(self) -> None:
         self.active_provider = normalize_provider_id(self.active_provider)
         if self.theme_mode not in {"system", "light", "dark", "high_contrast"}:
-            self.theme_mode = "system"
+            self.theme_mode = "light"
         try:
             self.ui_scale = max(0.85, min(1.5, float(self.ui_scale)))
         except (TypeError, ValueError):
@@ -828,9 +831,29 @@ class AppConfig:
             return normalize_provider_id(mode.provider)
         return normalize_provider_id(self.active_provider)
 
-    def apply_provider_defaults(self, provider: str, force_models: bool = False) -> None:
+    def apply_openai_compat_preset(self, preset_id: str, force_models: bool = True) -> None:
+        """Configure le fournisseur OpenAI-compatible pour Mistral, Groq ou OpenAI."""
+        key = (preset_id or "").strip().lower()
+        preset = OPENAI_COMPAT_PRESETS.get(key)
+        if preset is None:
+            return
+        self.active_provider = "openai_compatible"
+        self.openai_base_url = str(preset["base_url"])
+        if force_models or not self.fast_mode.model.strip() or model_looks_like_provider(self.fast_mode.model) != "openai_compatible":
+            self.fast_mode.model = str(preset["fast_model"])
+            self.fast_mode.provider = ""
+        if force_models or not self.reformulate_mode.model.strip() or model_looks_like_provider(self.reformulate_mode.model) != "openai_compatible":
+            self.reformulate_mode.model = str(preset["reformulate_model"])
+            self.reformulate_mode.provider = ""
+
+    def apply_provider_defaults(self, provider: str, force_models: bool = False, api_key: str = "") -> None:
         """Bascule le fournisseur actif et adapte les modèles si incompatibles (ou forcé)."""
         pid = normalize_provider_id(provider)
+        if pid == "openai_compatible" and api_key:
+            preset_id = detect_openai_compat_preset(api_key)
+            if preset_id:
+                self.apply_openai_compat_preset(preset_id, force_models=True)
+                return
         self.active_provider = pid
         fast_default, ref_default = default_models_for_provider(pid)
         for mode_cfg, default_model in (
@@ -1085,9 +1108,9 @@ class AppConfig:
             data.get("privacy_blacklist_keywords"), DEFAULT_PRIVACY_BLACKLIST_KEYWORDS
         )
 
-        theme_mode = str(data.get("theme_mode", "system") or "system").strip().lower()
+        theme_mode = str(data.get("theme_mode", "light") or "light").strip().lower()
         if theme_mode not in {"system", "light", "dark", "high_contrast"}:
-            theme_mode = "system"
+            theme_mode = "light"
         try:
             ui_scale = max(0.85, min(1.5, float(data.get("ui_scale", 1.0))))
         except (TypeError, ValueError):
@@ -1398,27 +1421,31 @@ def load_config(path: Optional[Path] = None) -> AppConfig:
         return AppConfig()
 
 
+_CONFIG_WRITE_LOCK = threading.Lock()
+
+
 def save_config(config: AppConfig, path: Optional[Path] = None) -> Path:
     """Sauvegarde la configuration de manière atomique (DPAPI sous Windows, chmod 600 sous Linux)."""
     cfg_path = path or get_config_path()
-    cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = cfg_path.with_suffix(".tmp")
-    payload = config.to_dict(encrypt_api_key=True)
-    tmp_path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    if sys.platform != "win32":
-        try:
-            os.chmod(tmp_path, 0o600)
-        except OSError:
-            pass
-    tmp_path.replace(cfg_path)
-    if sys.platform != "win32":
-        try:
-            os.chmod(cfg_path, 0o600)
-        except OSError:
-            pass
+    with _CONFIG_WRITE_LOCK:
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = cfg_path.with_name(f"{cfg_path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        payload = config.to_dict(encrypt_api_key=True)
+        tmp_path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        if sys.platform != "win32":
+            try:
+                os.chmod(tmp_path, 0o600)
+            except OSError:
+                pass
+        tmp_path.replace(cfg_path)
+        if sys.platform != "win32":
+            try:
+                os.chmod(cfg_path, 0o600)
+            except OSError:
+                pass
     return cfg_path
 
 
@@ -1538,8 +1565,41 @@ def _resolve_linux_stable_binary() -> str:
     return ""
 
 
+def get_bundle_root() -> Path:
+    """Retourne la racine des ressources embarquées (compatible source et binaire gelé PyInstaller)."""
+    if getattr(sys, "frozen", False):
+        meipass = getattr(sys, "_MEIPASS", None)
+        if meipass:
+            return Path(str(meipass))
+        return Path(sys.executable).resolve().parent
+    return Path(__file__).resolve().parent.parent
+
+
+def resolve_resource_path(rel_path: str) -> Path:
+    """Résout une ressource (assets, manifeste, docs) en source comme en binaire gelé."""
+    candidates: list[Path] = [get_bundle_root() / rel_path]
+    if getattr(sys, "frozen", False):
+        exe_parent = Path(sys.executable).resolve().parent / rel_path
+        if exe_parent not in candidates:
+            candidates.append(exe_parent)
+    src_root = Path(__file__).resolve().parent.parent / rel_path
+    if src_root not in candidates:
+        candidates.append(src_root)
+    for cand in candidates:
+        if cand.exists():
+            return cand
+    return candidates[0]
+
+
 def _build_startup_command() -> str:
     """Construit la commande de lancement silencieux au démarrage."""
+    if getattr(sys, "frozen", False):
+        exe_path = Path(sys.executable)
+        if sys.platform.startswith("linux"):
+            stable_bin = _resolve_linux_stable_binary()
+            if stable_bin:
+                return f'"{stable_bin}" --minimized'
+        return f'"{exe_path}" --minimized'
     project_root = Path(__file__).resolve().parent.parent
     main_script = project_root / "main.py"
     python_exe = Path(sys.executable)

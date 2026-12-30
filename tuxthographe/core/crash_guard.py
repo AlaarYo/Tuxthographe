@@ -202,8 +202,11 @@ class CrashGuard:
         """Branche `tk_root.report_callback_exception` pour capturer les erreurs de callbacks UI."""
         if tk_root is None:
             return
+        existing_hook = getattr(tk_root, "report_callback_exception", None)
+        if self._tk_root is tk_root or getattr(existing_hook, "_tux_crash_guard_hook", False):
+            return
         self._tk_root = tk_root
-        self._prev_tk_hook = getattr(tk_root, "report_callback_exception", None)
+        self._prev_tk_hook = existing_hook
 
         def _tk_handler(exc_type: type[BaseException], exc_value: BaseException, exc_tb: Any) -> None:
             try:
@@ -216,6 +219,7 @@ class CrashGuard:
                 except Exception:
                     pass
 
+        _tk_handler._tux_crash_guard_hook = True  # type: ignore[attr-defined]
         try:
             tk_root.report_callback_exception = _tk_handler
         except Exception:
@@ -228,7 +232,7 @@ class CrashGuard:
             self._prev_thread_hook = getattr(threading, "excepthook", None)
 
             def _sys_handler(exc_type: type[BaseException], exc_value: BaseException, exc_tb: Any) -> None:
-                if not issubclass(exc_type, KeyboardInterrupt):
+                if not issubclass(exc_type, (KeyboardInterrupt, SystemExit)):
                     try:
                         self.capture_exception(exc_type, exc_value, exc_tb, area="ui", trigger_source="crash_guard")
                     except Exception:

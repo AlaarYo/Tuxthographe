@@ -48,7 +48,9 @@ _WIN_CREATE_NEW_PROCESS_GROUP = 0x00000200
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
 _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
 
-_DEFAULT_MANIFEST_PATH = Path(__file__).resolve().parent.parent.parent / "models_manifest.json"
+from tuxthographe.config import resolve_resource_path
+
+_DEFAULT_MANIFEST_PATH = resolve_resource_path("models_manifest.json")
 _NGRAM_UNSUPPORTED_MARKERS = ("unknown argument", "invalid argument", "unrecognized", "spec-type", "ngram-mod")
 _OOM_MARKERS = ("out of memory", "failed to allocate", "bad_alloc", "cuda oom", "cannot allocate memory")
 
@@ -156,8 +158,8 @@ class _Win32JobObject:
 # ─── Chargement manifeste & sélection runtime ────────────────────────────────
 
 def load_models_manifest(manifest_path: Optional[Path] = None) -> dict[str, Any]:
-    """Charge `models_manifest.json` depuis le chemin fourni ou la racine du projet."""
-    path = Path(manifest_path) if manifest_path is not None else _DEFAULT_MANIFEST_PATH
+    """Charge `models_manifest.json` depuis le chemin fourni ou la racine du projet/bundle."""
+    path = Path(manifest_path) if manifest_path is not None else resolve_resource_path("models_manifest.json")
     if not path.exists():
         return {"manifest_version": 1, "tiers": {}, "models": [], "runtimes": {"assets": {}}}
     raw = json.loads(path.read_text(encoding="utf-8"))
@@ -333,6 +335,19 @@ def find_llama_server_binary(models_dir: Path) -> Optional[Path]:
     return None
 
 
+def _validate_manifest_filename(raw_name: Any) -> str:
+    name = str(raw_name or "").strip()
+    if (
+        not name
+        or name in (".", "..")
+        or "/" in name
+        or "\\" in name
+        or Path(name).name != name
+    ):
+        raise ValueError(f"Nom de fichier manifeste invalide : {raw_name!r}")
+    return name
+
+
 def install_llama_runtime(
     models_dir: Path,
     *,
@@ -349,7 +364,8 @@ def install_llama_runtime(
         raise RuntimeError(f"Aucun runtime llama-server disponible pour '{key}'.")
     base = Path(models_dir).expanduser()
     dl = downloader or ModelDownloader()
-    archive_dest = base / "_cache" / str(asset["filename"])
+    safe_filename = _validate_manifest_filename(asset.get("filename"))
+    archive_dest = base / "_cache" / safe_filename
     archive_path = dl.download(
         str(asset["url"]),
         archive_dest,
@@ -382,7 +398,8 @@ def install_local_model(
 ) -> Path:
     """Télécharge un fichier `.gguf` vérifié SHA-256 dans `<models_dir>/gguf/`."""
     base = Path(models_dir).expanduser()
-    dest = base / "gguf" / str(model_entry["filename"])
+    safe_filename = _validate_manifest_filename(model_entry.get("filename"))
+    dest = base / "gguf" / safe_filename
     dl = downloader or ModelDownloader()
     return dl.download(
         str(model_entry["url"]),
@@ -610,17 +627,23 @@ class LocalLlamaRuntime:
             self._stderr_tail = []
 
         proc = subprocess.Popen(cmd, **kwargs)
-        job = _Win32JobObject() if sys.platform == "win32" else None
-        if job is not None:
-            job.assign(proc)
+        job: Optional[_Win32JobObject] = None
+        t: Optional[threading.Thread] = None
+        try:
+            job = _Win32JobObject() if sys.platform == "win32" else None
+            if job is not None:
+                job.assign(proc)
 
-        if proc.stderr is not None:
-            t = threading.Thread(target=self._read_stderr_loop, args=(proc.stderr,), name="TuxLlamaStderr", daemon=True)
-            t.start()
-        else:
-            t = None
+            if proc.stderr is not None:
+                t = threading.Thread(target=self._read_stderr_loop, args=(proc.stderr,), name="TuxLlamaStderr", daemon=True)
+                t.start()
 
-        ok, err_text = self._wait_healthy(proc, port, token)
+            ok, err_text = self._wait_healthy(proc, port, token)
+        except BaseException:
+            self._terminate_proc(proc, job)
+            if t is not None:
+                t.join(timeout=1.0)
+            raise
         if not ok:
             self._terminate_proc(proc, job)
             if t is not None:
@@ -647,6 +670,7 @@ class LocalLlamaRuntime:
         *,
         threads: int = 4,
         gpu_layers: int = 0,
+        mark_in_flight: bool = False,
     ) -> tuple[str, str]:
         """Démarre (ou réutilise) `llama-server` et retourne `(base_url, bearer_token)`."""
         with self._start_lock:
@@ -658,6 +682,8 @@ class LocalLlamaRuntime:
                     and self._server_binary == server_binary
                 ):
                     self._last_used_at = time.monotonic()
+                    if mark_in_flight:
+                        self._in_flight += 1
                     return (f"http://127.0.0.1:{self._port}/v1", self._token)
 
             # Modèle différent ou serveur arrêté
@@ -694,7 +720,11 @@ class LocalLlamaRuntime:
                     raise TuxCatalogError("TUX-LOC-OOM", err_text[:260], provider="local_llm")
                 raise TuxCatalogError("TUX-LOC-UNAVAIL", err_text[:260], provider="local_llm")
 
-            return (self.base_url, self.token)
+            with self._lock:
+                if mark_in_flight:
+                    self._in_flight += 1
+                    self._last_used_at = time.monotonic()
+                return (f"http://127.0.0.1:{self._port}/v1" if self._port else "", self._token)
 
     @staticmethod
     def _terminate_proc(proc: Optional[subprocess.Popen[Any]], job: Optional[_Win32JobObject]) -> None:
@@ -783,12 +813,14 @@ class LocalLLMEngine:
         self.gpu_layers = max(0, int(gpu_layers))
         self.supports_no_think = bool(supports_no_think)
         self.enabled = bool(enabled)
+        self._loopback_lock = threading.Lock()
         self._loopback_transport: Optional[HTTPTransport] = None
 
     def _get_loopback_transport(self) -> HTTPTransport:
-        if self._loopback_transport is None:
-            self._loopback_transport = HTTPTransport(http2=False, trust_env=False)
-        return self._loopback_transport
+        with self._loopback_lock:
+            if self._loopback_transport is None:
+                self._loopback_transport = HTTPTransport(http2=False, trust_env=False)
+            return self._loopback_transport
 
     def configure(
         self,
@@ -842,19 +874,18 @@ class LocalLLMEngine:
             self.model_path,
             threads=self.threads,
             gpu_layers=self.gpu_layers,
+            mark_in_flight=True,
         )
-
-        client = OpenAICompatibleEngine(
-            api_key=token,
-            base_url=base_url,
-            transport=self._get_loopback_transport(),
-        )
-        extra_body: Optional[dict[str, Any]] = None
-        if self.supports_no_think and str(getattr(mode_cfg, "name", "fast")) == "fast":
-            extra_body = {"chat_template_kwargs": {"enable_thinking": False}}
-
-        self.runtime.mark_request_start()
         try:
+            client = OpenAICompatibleEngine(
+                api_key=token,
+                base_url=base_url,
+                transport=self._get_loopback_transport(),
+            )
+            extra_body: Optional[dict[str, Any]] = None
+            if self.supports_no_think:
+                extra_body = {"chat_template_kwargs": {"enable_thinking": False}}
+
             res, _metric = client.process_single_attempt(
                 normalized_input,
                 mode_cfg,
@@ -888,12 +919,14 @@ class LocalLLMEngine:
             self.runtime.mark_request_end()
 
     def stop(self) -> None:
-        if self._loopback_transport is not None:
+        with self._loopback_lock:
+            tr = self._loopback_transport
+            self._loopback_transport = None
+        if tr is not None:
             try:
-                self._loopback_transport.close()
+                tr.close()
             except Exception:
                 pass
-            self._loopback_transport = None
         self.runtime.stop()
 
 
@@ -930,6 +963,14 @@ def get_local_ai_status_snapshot(
         match = next((mid for mid in installed_llms if mid.lower() == sel), "") if sel else ""
         active_local = match or installed_llms[0]
 
+    active_tier = ""
+    if active_local:
+        active_entry = get_manifest_model_by_id(active_local, manifest=data)
+        if active_entry:
+            active_tier = str(active_entry.get("tier") or "")
+    elif gram_installed:
+        active_tier = "classique"
+
     return {
         "models_dir": str(target_dir),
         "storage_used_bytes": usage["total_bytes"],
@@ -939,6 +980,7 @@ def get_local_ai_status_snapshot(
         "llama_server_running": bool(is_running),
         "installed_models": installed_ids,
         "active_local_model": active_local,
+        "active_tier": active_tier,
     }
 
 

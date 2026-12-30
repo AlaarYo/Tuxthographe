@@ -9,10 +9,10 @@ import customtkinter as ctk
 
 from tuxthographe.feedback_ui import DebugReportsTab
 from tuxthographe.theme import ThemePalette
-from tuxthographe.ui.helpers import UI_FONT
+from tuxthographe.ui.helpers import UI_FONT, checkbox_colors
 
 
-class DiagnosticsView(ctk.CTkFrame):
+class DiagnosticsView(ctk.CTkScrollableFrame):
     """Encapsule DebugReportsTab et le commutateur de mode test."""
 
     def __init__(self, master: tk.Misc, app: Any, palette: ThemePalette) -> None:
@@ -27,7 +27,7 @@ class DiagnosticsView(ctk.CTkFrame):
         top = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -49,6 +49,7 @@ class DiagnosticsView(ctk.CTkFrame):
             text="Mode test (clic gauche tray → retour test)",
             variable=test_var,
             command=_toggle_test,
+            **checkbox_colors(p),
         ).pack(side="left")
 
         ctk.CTkButton(
@@ -65,9 +66,25 @@ class DiagnosticsView(ctk.CTkFrame):
         host.pack(fill="both", expand=True, padx=4)
 
         def _copy_text(txt: str) -> None:
-            self.clipboard_clear()
-            self.clipboard_append(txt)
+            if hasattr(self.app, "copy_to_clipboard"):
+                self.app.copy_to_clipboard(txt)
+            else:
+                self.clipboard_clear()
+                self.clipboard_append(txt)
             self.app.notify("Copié dans le presse-papier.", "info")
+
+        def _on_status(msg: str, kind_or_color: str = "info") -> None:
+            if kind_or_color in ("info", "success", "warning", "error", "working"):
+                kind = kind_or_color
+            elif kind_or_color == p.success_text:
+                kind = "success"
+            elif kind_or_color == p.warning_text:
+                kind = "warning"
+            elif kind_or_color == p.danger_text:
+                kind = "error"
+            else:
+                kind = "info"
+            self.app.notify(msg, kind)
 
         self.debug_tab = DebugReportsTab(
             parent=host,
@@ -77,7 +94,7 @@ class DiagnosticsView(ctk.CTkFrame):
             ),
             on_export_reports=lambda: self.app.controller.export_debug_reports(),
             on_copy_text=_copy_text,
-            on_status=self.app.notify,
+            on_status=_on_status,
             palette=p,
         )
 

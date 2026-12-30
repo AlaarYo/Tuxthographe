@@ -27,7 +27,7 @@ Je sais que l'IA est au cœur de nombreux débats légitimes — éthiques, éco
 
 ---
 
-*Note sans filtre (pour celles et ceux qui ont lu jusqu'ici) :*
+*shit post :*
 
-dsl j'ai fait trop d'efforts pour être propre juste avant dans la note. maintenant j'écris ce que je veux. Fuck l'orthographe, fuck les bourgeois, fuck ces merdes de dictées. Wesh moi il y a une dictée où j'ai fait une faute même dans le nom de l'exercice en haut de la page. La majorité de l'application a été codée pendant que j'écoutais du Petite Soeur, allez streamer c'est un poulet. J'ai hésité à appeler cette application GwerFixater3000, mais bon je voulais que des darons puissent aussi utiliser mon app. Si vous vous demandez pourquoi c'est le pingouin de Linux qui est le logo de l'application : parce que juste "Tux slay". Bref si tu es encore là à lire ça fait plaisir chef, mais je sais pas ce que tu attends, va faire un truc que tu kiffes sinon c'est dur de tenir dans cette société, et arrête de lire cette slop-note.  
+dsl j'ai fait trop d'efforts pour être propre juste avant dans la note. maintenant j'écris ce que je veux, je suis entrain d'ecire dans mon flixbus de nuit je pète mon crane. Fuck l'orthographe, fuck les bourgeois, fuck ces merdes de dictées. Wesh moi il y a une dictée où j'ai fait une faute en ecrivant dictée sur ma feuille. La majorité de l'application a été codée pendant que j'écoutais le dernière album de Petite Soeur, allez streamer c'est un poulet. J'ai hésité à appeler cette application GwerFixater3000, mais bon je voulais que des darons puissent aussi utiliser mon app. Si vous vous demandez pourquoi c'est le pingouin de Linux qui est le logo de l'application : parce que juste Tux est gang. Bref si tu es encore là à lire ça fait plaisir chef, mais je sais pas ce que tu attends, va faire un truc que tu kiffes sinon c'est dur de tenir dans cette société, et arrête de lire cette slop-note.  
 Bisous <3

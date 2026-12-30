@@ -363,7 +363,19 @@ class ClaudeEngine:
                     err_info = obj.get("error") or {}
                     etype = str(err_info.get("type", "api_error"))
                     emsg = str(err_info.get("message", "Erreur SSE Claude"))
-                    code = 529 if "overloaded" in etype.lower() else 500
+                    et_low = etype.lower()
+                    if "rate_limit" in et_low:
+                        code = 429
+                    elif "authentication" in et_low:
+                        code = 401
+                    elif "permission" in et_low:
+                        code = 403
+                    elif "not_found" in et_low:
+                        code = 404
+                    elif "overloaded" in et_low:
+                        code = 529
+                    else:
+                        code = 500
                     raise ClaudeAPIError(f"{code} {etype}: {emsg}", status_code=code)
                 if ev_type == "message_start":
                     msg_obj = obj.get("message") or {}

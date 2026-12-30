@@ -8,9 +8,16 @@ from typing import Any
 
 import customtkinter as ctk
 
-from tuxthographe.llm_common import get_provider_label
+from tuxthographe.llm_common import OPENAI_COMPAT_PRESETS, detect_openai_compat_preset, get_provider_label
 from tuxthographe.theme import ThemePalette
-from tuxthographe.ui.helpers import UI_FONT, detect_provider_from_key, mask_api_key
+from tuxthographe.ui.helpers import (
+    UI_FONT,
+    checkbox_colors,
+    detect_provider_from_key,
+    mask_api_key,
+    option_menu_colors,
+    segmented_button_colors,
+)
 from tuxthographe.ui.views.local_ai import LocalAIPanel
 
 _POLICY_SIMPLE_CHOICES = [
@@ -39,7 +46,7 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
         mode_card = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -58,10 +65,7 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
         seg = ctk.CTkSegmentedButton(
             mode_card,
             values=[lbl for _, lbl in choices],
-            selected_color=p.accent,
-            selected_hover_color=p.accent_hover,
-            unselected_color=p.btn_secondary_bg,
-            text_color=p.text_on_accent,
+            **segmented_button_colors(p),
             command=self._on_policy_change,
         )
         seg.set(self._pol_id_to_label.get(cfg.routing_policy, choices[0][1]))
@@ -71,7 +75,7 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
         keys_card = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -97,40 +101,74 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
 
         ctk.CTkLabel(
             keys_card,
-            text="Collez une clé : Tuxthographe reconnaît automatiquement Gemini, Claude, Groq ou OpenAI. Enregistrée dès la validation.",
+            text="Colle une clé : Tuxthographe reconnaît automatiquement Gemini, Groq, Claude ou OpenAI. Enregistrée dès la validation.",
             font=(UI_FONT, 12),
             text_color=p.text_secondary,
             wraplength=680,
             justify="left",
             anchor="w",
-        ).pack(fill="x", padx=18, pady=(0, 10))
+        ).pack(fill="x", padx=18, pady=(0, 8))
 
         guides = ctk.CTkFrame(keys_card, fg_color="transparent")
-        guides.pack(fill="x", padx=18, pady=(0, 10))
+        guides.pack(fill="x", padx=18, pady=(0, 6))
+
+        def _pick_and_open(menu_label: str, url: str) -> None:
+            self._prov_menu.set(menu_label)
+            self._on_manual_provider_pick()
+            webbrowser.open(url)
+
         ctk.CTkButton(
             guides,
-            text="Obtenir une clé Google Gemini (gratuit)",
+            text="Mistral AI (gratuit · RGPD)",
             height=32,
             fg_color=p.btn_secondary_bg,
             hover_color=p.btn_secondary_hover,
             text_color=p.btn_secondary_text,
-            command=lambda: webbrowser.open("https://aistudio.google.com/apikey"),
+            command=lambda: _pick_and_open("Mistral (gratuit)", OPENAI_COMPAT_PRESETS["mistral"]["console_url"]),
         ).pack(side="left")
         ctk.CTkButton(
             guides,
-            text="Obtenir une clé Anthropic Claude",
+            text="Google Gemini (gratuit)",
             height=32,
             fg_color=p.btn_secondary_bg,
             hover_color=p.btn_secondary_hover,
             text_color=p.btn_secondary_text,
-            command=lambda: webbrowser.open("https://console.anthropic.com/settings/keys"),
-        ).pack(side="left", padx=(8, 0))
+            command=lambda: _pick_and_open("Gemini", "https://aistudio.google.com/apikey"),
+        ).pack(side="left", padx=(6, 0))
+        ctk.CTkButton(
+            guides,
+            text="Groq (gratuit · vie privée)",
+            height=32,
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            command=lambda: _pick_and_open("Groq (gratuit)", OPENAI_COMPAT_PRESETS["groq"]["console_url"]),
+        ).pack(side="left", padx=(6, 0))
+        ctk.CTkButton(
+            guides,
+            text="Claude (payant)",
+            height=32,
+            fg_color="transparent",
+            hover_color=p.surface_hover,
+            text_color=p.text_muted,
+            command=lambda: _pick_and_open("Claude (payant)", "https://console.anthropic.com/settings/keys"),
+        ).pack(side="left", padx=(6, 0))
+
+        ctk.CTkLabel(
+            keys_card,
+            text="Vie privée : Mistral (français/RGPD, désactive le partage dans Admin → Privacy) et Groq (sans entraînement) protègent mieux tes textes que Gemini gratuit.",
+            font=(UI_FONT, 11),
+            text_color=p.text_muted,
+            wraplength=680,
+            justify="left",
+            anchor="w",
+        ).pack(fill="x", padx=18, pady=(0, 8))
 
         add_row = ctk.CTkFrame(keys_card, fg_color="transparent")
         add_row.pack(fill="x", padx=18, pady=(0, 4))
         self._key_entry = ctk.CTkEntry(
             add_row,
-            placeholder_text="Collez votre clé ici (AIza…, sk-ant-…, gsk_…, sk-…)",
+            placeholder_text="Colle ta clé ici (Mistral, AIza…, gsk_…, sk-ant-…, sk-…)",
             show="•",
             height=36,
             fg_color=p.input_bg,
@@ -139,17 +177,17 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
         )
         self._key_entry.pack(side="left", fill="x", expand=True)
         self._key_entry.bind("<KeyRelease>", self._on_key_typing)
+        self._key_entry.bind("<<Paste>>", lambda _e: self.after(10, self._on_key_typing))
 
         self._prov_menu = ctk.CTkOptionMenu(
             add_row,
-            values=["Gemini", "Claude", "OpenAI / Local"],
-            width=140,
+            values=["Mistral (gratuit)", "Gemini", "Groq (gratuit)", "Claude (payant)", "OpenAI / Local"],
+            width=160,
             height=36,
-            fg_color=p.btn_secondary_bg,
-            button_color=p.border_strong,
-            text_color=p.btn_secondary_text,
+            command=lambda _lbl: self._on_manual_provider_pick(),
+            **option_menu_colors(p),
         )
-        self._prov_menu.set("Gemini")
+        self._prov_menu.set("Mistral (gratuit)")
         self._prov_menu.pack(side="left", padx=(8, 0))
 
         ctk.CTkButton(
@@ -180,7 +218,7 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
             adv = ctk.CTkFrame(
                 self,
                 fg_color=p.surface,
-                corner_radius=12,
+                corner_radius=4,
                 border_width=p.border_width,
                 border_color=p.border,
             )
@@ -203,6 +241,9 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
                 url_row,
                 text="OK",
                 width=60,
+                fg_color=p.btn_secondary_bg,
+                hover_color=p.btn_secondary_hover,
+                text_color=p.btn_secondary_text,
                 command=lambda: self.app.update_config_field("openai_base_url", url_entry.get().strip()),
             ).pack(side="left")
 
@@ -212,6 +253,7 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
                 text="Basculer automatiquement vers un autre fournisseur si toutes les clés sont saturées",
                 variable=fb_var,
                 command=lambda: self.app.update_config_field("auto_provider_fallback", fb_var.get()),
+                **checkbox_colors(p),
             ).pack(anchor="w", padx=18, pady=(0, 14))
 
         # Panneau Hors-ligne intégré (garde exactement 4 vues en Mode Simple)
@@ -222,38 +264,80 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
         pid = self._pol_label_to_id.get(label, "auto")
         self.app.update_config_field("routing_policy", pid)
 
+    def _on_manual_provider_pick(self) -> None:
+        self._detected_provider = ""
+        self._manual_provider_override = True
+
     def _on_key_typing(self, _event: object = None) -> None:
         raw = self._key_entry.get().strip()
+        if not raw:
+            self._manual_provider_override = False
+            self._detected_provider = ""
+            self._detect_lbl.configure(text="")
+            return
         det = detect_provider_from_key(raw)
         if det is None:
             self._detected_provider = ""
             self._detect_lbl.configure(text="")
             return
         pid, hint = det
+        if getattr(self, "_manual_provider_override", False):
+            return
         self._detected_provider = pid
         self._detect_lbl.configure(text=f"✓ {hint}", text_color=self._palette.success_text)
-        label_map = {"gemini": "Gemini", "claude": "Claude", "openai_compatible": "OpenAI / Local"}
-        self._prov_menu.set(label_map.get(pid, "Gemini"))
+        if pid == "openai_compatible":
+            preset = detect_openai_compat_preset(raw)
+            if preset == "groq":
+                self._prov_menu.set("Groq (gratuit)")
+            elif self._prov_menu.get() not in ("Mistral (gratuit)", "Groq (gratuit)"):
+                self._prov_menu.set("OpenAI / Local")
+        elif pid == "claude":
+            self._prov_menu.set("Claude (payant)")
+        else:
+            self._prov_menu.set("Gemini")
 
     def _selected_provider_id(self) -> str:
         if self._detected_provider:
             return self._detected_provider
         lbl = self._prov_menu.get()
-        return {"Gemini": "gemini", "Claude": "claude"}.get(lbl, "openai_compatible")
+        if lbl.startswith("Gemini"):
+            return "gemini"
+        if lbl.startswith("Claude"):
+            return "claude"
+        return "openai_compatible"
 
     def _add_key(self) -> None:
         raw = self._key_entry.get().strip()
         if not raw:
-            self._detect_lbl.configure(text="Collez une clé avant d'ajouter.", text_color=self._palette.warning_text)
+            self._detect_lbl.configure(text="Colle une clé avant d'ajouter.", text_color=self._palette.warning_text)
             return
+        if not getattr(self, "_manual_provider_override", False) and not self._detected_provider:
+            det = detect_provider_from_key(raw)
+            if det is not None:
+                self._detected_provider = det[0]
         pid = self._selected_provider_id()
+        menu_lbl = self._prov_menu.get()
         self.app.config.add_provider_api_key(pid, raw)
-        self.app.config.apply_provider_defaults(pid, force_models=False)
+        preset_id = ""
+        if pid == "openai_compatible":
+            preset_id = detect_openai_compat_preset(raw)
+            if not preset_id:
+                if menu_lbl.startswith("Mistral"):
+                    preset_id = "mistral"
+                elif menu_lbl.startswith("Groq"):
+                    preset_id = "groq"
+        if pid == "openai_compatible" and preset_id:
+            self.app.config.apply_openai_compat_preset(preset_id, force_models=True)
+            short_lbl = OPENAI_COMPAT_PRESETS[preset_id]["short_label"]
+        else:
+            self.app.config.apply_provider_defaults(pid, force_models=False, api_key=raw)
+            short_lbl = get_provider_label(pid, short=True)
         self.app.save_and_apply_immediate()
         self._key_entry.delete(0, "end")
         self._detected_provider = ""
+        self._manual_provider_override = False
         self._detect_lbl.configure(
-            text=f"✓ Clé {get_provider_label(pid, short=True)} enregistrée !",
+            text=f"✓ Clé {short_lbl} enregistrée !",
             text_color=self._palette.success_text,
         )
         self._refresh_keys_list()
@@ -267,7 +351,7 @@ class EnginesKeysView(ctk.CTkScrollableFrame):
             keys = self.app.config.get_stored_api_keys(pid)
             for idx, key in enumerate(keys):
                 any_key = True
-                row = ctk.CTkFrame(self._keys_list_frame, fg_color=p.surface_alt, corner_radius=8)
+                row = ctk.CTkFrame(self._keys_list_frame, fg_color=p.surface_alt, corner_radius=4)
                 row.pack(fill="x", pady=3)
                 badge = "Principale" if idx == 0 else f"Secours #{idx}"
                 ctk.CTkLabel(

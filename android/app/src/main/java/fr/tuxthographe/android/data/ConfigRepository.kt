@@ -33,7 +33,7 @@ class ConfigRepository(context: Context) {
 
     fun saveConfig(config: AppConfig) = synchronized(lock) {
         cachedConfig = config
-        prefs.edit().putString(KEY_CONFIG_JSON, config.toJson().toString()).apply()
+        prefs.edit().putString(KEY_CONFIG_JSON, config.toJson(includeDeviceLocalPaths = true).toString()).apply()
     }
 
     fun loadHistory(): List<HistoryEntry> = synchronized(lock) {

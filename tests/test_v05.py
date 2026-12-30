@@ -110,9 +110,9 @@ class TestPalier0SecurityAndCI(unittest.TestCase):
     def test_palier0_refinements_versions_ci_and_keystore_helper(self) -> None:
         from tuxthographe import __version__
 
-        self.assertEqual(__version__, "0.5.0-dev")
+        self.assertEqual(__version__, "0.5.0")
         android_ver = (REPO_ROOT / "android" / "version.properties").read_text(encoding="utf-8")
-        self.assertIn("VERSION_NAME=0.5.0-android-dev", android_ver)
+        self.assertIn("VERSION_NAME=0.5.0", android_ver)
 
         for workflow_name in ("android-apk.yml", "python-tests.yml"):
             wf_path = REPO_ROOT / ".github" / "workflows" / workflow_name
@@ -229,6 +229,8 @@ class TestPalier1CoreRoutingAndLatency(unittest.TestCase):
             mode = AppConfig().reformulate_mode
             mode.model = "gemini-4-hydrogen"
             mode.power_level = "low"
+            # Pré-initialise le client httpx (magasin CA Windows) pour mesurer la vraie bascule 503.
+            transport._get_client()
 
             t0 = time.monotonic()
             res = engine.process_text("text corigé", mode, "sys", timeout_s=10.0, ttft_timeout_s=2.0)
@@ -1921,7 +1923,7 @@ class TestPalier3LocalAIAndProbes(unittest.TestCase):
                 dl_ok = ModelDownloader(network_probe=unrestricted_probe, chunk_size=8192)
                 progress_events = []
                 try:
-                    dl_ok.download(url, dest, expected_size_bytes=len(payload), expected_sha256=good_sha)
+                    dl_ok.download(url, dest, expected_size_bytes=len(payload), expected_sha256=good_sha, max_retries=0)
                 except Exception:
                     pass
                 part_file = dest.with_name(dest.name + ".part")
@@ -3430,12 +3432,24 @@ class TestPalier5UIAndWizard(unittest.TestCase):
                     wiz.update()
                     self.assertEqual(wiz.current_step, 1)
                     wiz.go_to_step(2)
+                    self.assertIsNotNone(wiz._mistral_card)
                     self.assertIsNotNone(wiz._gemini_card)
+                    self.assertIsNotNone(wiz._groq_card)
+                    self.assertIsNone(wiz._claude_card)
+                    # Déplier la section Services payants pour vérifier Claude
+                    wiz._toggle_other_providers()
                     self.assertIsNotNone(wiz._claude_card)
                     wiz._wiz_key_entry.insert(0, "AIzaSmokeTestKey1234567890")
                     wiz._save_and_test_wiz_key()
                     self.assertEqual(app.config.active_provider, "gemini")
                     self.assertTrue(app.config.get_stored_api_key("gemini").startswith("AIzaSmoke"))
+                    # Test aussi l'auto-détection d'une clé Groq (gsk_) -> base_url Groq auto-configurée
+                    wiz._wiz_key_entry.delete(0, "end")
+                    wiz._wiz_key_entry.insert(0, "gsk_SmokeTestGroqKey1234567890")
+                    wiz._save_and_test_wiz_key()
+                    self.assertEqual(app.config.active_provider, "openai_compatible")
+                    self.assertEqual(app.config.openai_base_url, "https://api.groq.com/openai/v1")
+                    self.assertTrue(app.config.fast_mode.model.startswith("llama-"))
                     # Test aussi l'auto-détection d'une clé Claude
                     wiz._wiz_key_entry.delete(0, "end")
                     wiz._wiz_key_entry.insert(0, "sk-ant-SmokeTestClaude12345")
@@ -3456,10 +3470,12 @@ class TestPalier5UIAndWizard(unittest.TestCase):
 
                     # 1re fermeture vers tray (tray simulé)
                     app._enable_tray = True
+                    app.tray.started = True
                     app.hide_to_tray()
                     self.assertTrue(app.config.tray_hint_shown)
                     self.assertTrue(load_config(cfg_path).tray_hint_shown)
                     app._enable_tray = False
+                    app.tray.started = False
 
                     # 4 thèmes WCAG + 4 échelles d'affichage
                     for theme in ("light", "dark", "high_contrast", "system"):
@@ -3507,6 +3523,1392 @@ class TestPalier5UIAndWizard(unittest.TestCase):
                     upd_m.destroy()
                 finally:
                     app.quit_app(force=True)
+
+
+class TestPalier4And5AuditRegressions(unittest.TestCase):
+    """Tests de non-régression pour tous les bugs corrigés lors de l'audit Paliers 4 & 5."""
+
+    def test_updater_cache_isolation_and_asset_validation(self) -> None:
+        import hashlib
+        import tempfile
+        import httpx
+        from tuxthographe.core.model_downloader import ChecksumMismatchError, ModelDownloadError
+        from tuxthographe.core.network_probe import NetworkStatus
+        from tuxthographe.updater import GitHubUpdateChecker, UpdateAsset, UpdateCheckResult
+
+        seen_if_none_match: list[str] = []
+        seen_paths: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_paths.append(request.url.path)
+            seen_if_none_match.append(request.headers.get("if-none-match", ""))
+            if request.url.path.endswith("/releases/latest"):
+                return httpx.Response(
+                    200,
+                    json={"tag_name": "v0.5.1", "assets": []},
+                    headers={"ETag": '"etag-stable"'},
+                )
+            return httpx.Response(
+                200,
+                json=[{"tag_name": "v0.6.0-beta.1", "prerelease": True, "draft": False, "assets": []}],
+                headers={"ETag": '"etag-beta"'},
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            cache_file = Path(td) / "update_cache.json"
+            checker = GitHubUpdateChecker(
+                cache_path=cache_file,
+                interval_hours=12,
+                transport=httpx.MockTransport(handler),
+            )
+            r_stable = checker.check_for_update(current_version="0.5.0-dev", allow_prerelease=False)
+            self.assertEqual(r_stable.latest_version, "0.5.1")
+
+            # Bascule vers le canal bêta : ne doit ni réutiliser le cache stable ni envoyer son ETag
+            r_beta = checker.check_for_update(current_version="0.5.0-dev", allow_prerelease=True)
+            self.assertEqual(r_beta.latest_version, "0.6.0-beta.1")
+            self.assertFalse(r_beta.from_cache)
+            self.assertEqual(seen_if_none_match[1], "")
+
+            # Traversée de chemin refusée
+            class _OnlineProbe:
+                def get_status(self, force_refresh: bool = False) -> NetworkStatus:
+                    return NetworkStatus(online=True, metered=False, connection_kind="wifi")
+
+            checker_online = GitHubUpdateChecker(
+                cache_path=cache_file,
+                transport=httpx.MockTransport(handler),
+                network_probe=_OnlineProbe(),  # type: ignore[arg-type]
+            )
+            good_sha = hashlib.sha256(b"ok").hexdigest()
+            evil_res = UpdateCheckResult(
+                status="update_available",
+                current_version="0.5.0-dev",
+                latest_version="0.5.1",
+                update_available=True,
+                asset=UpdateAsset(name="../evil.exe", download_url="https://example.test/evil.exe", size_bytes=2, sha256=good_sha),
+            )
+            with self.assertRaises(ModelDownloadError):
+                checker_online.download_verified_update(evil_res, Path(td) / "dl")
+
+            # SHA-256 non hexadécimal de 64 caractères refusé
+            bad_hex_res = UpdateCheckResult(
+                status="update_available",
+                current_version="0.5.0-dev",
+                latest_version="0.5.1",
+                update_available=True,
+                asset=UpdateAsset(name="setup.exe", download_url="https://example.test/setup.exe", size_bytes=2, sha256="z" * 64),
+            )
+            with self.assertRaises(ChecksumMismatchError):
+                checker_online.download_verified_update(bad_hex_res, Path(td) / "dl")
+
+    def test_bug_reporter_escaped_win_path_and_attempts_size_cap(self) -> None:
+        import json
+        from tuxthographe.core.bug_reporter import (
+            MAX_REPORT_BYTES,
+            build_v2_report_payload,
+            enforce_payload_size_limit,
+            sanitize_user_paths,
+        )
+
+        self.assertNotIn("AliceDupont", sanitize_user_paths(r"C:\\Users\\AliceDupont\\AppData\\Local"))
+        self.assertIn("<USER_HOME>", sanitize_user_paths(r"C:\\Users\\AliceDupont\\AppData\\Local"))
+
+        payload = build_v2_report_payload(report_type="bug", summary="Big attempts")
+        payload["routing"]["attempts"] = [{"error": "E" * 10000} for _ in range(20)]
+        payload["incident"]["focus_chain"] = [{"class_name": "C" * 5000} for _ in range(20)]
+        capped = enforce_payload_size_limit(payload, MAX_REPORT_BYTES)
+        self.assertLessEqual(len(json.dumps(capped, ensure_ascii=False).encode("utf-8")), MAX_REPORT_BYTES)
+
+    def test_crash_guard_attach_tk_is_idempotent(self) -> None:
+        import tempfile
+        from types import SimpleNamespace
+        from tuxthographe.core.crash_guard import CrashGuard
+
+        calls = {"count": 0}
+
+        def orig_hook(_t, _v, _tb) -> None:
+            calls["count"] += 1
+
+        fake_root = SimpleNamespace(report_callback_exception=orig_hook)
+        with tempfile.TemporaryDirectory() as td:
+            guard = CrashGuard(storage_path=Path(td) / "last_crash.json")
+            guard.attach_tk(fake_root)
+            first_hook = fake_root.report_callback_exception
+            guard.attach_tk(fake_root)
+            self.assertIs(fake_root.report_callback_exception, first_hook)
+            fake_root.report_callback_exception(RuntimeError, RuntimeError("boom"), None)
+            self.assertEqual(calls["count"], 1)
+
+    def test_lan_sync_ignores_http_proxy_and_locks_after_5_bad_tokens(self) -> None:
+        import os
+        from unittest.mock import patch
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.qr_transfer import (
+            LanSyncServer,
+            MAX_LAN_INVALID_ATTEMPTS,
+            QRAuthError,
+            fetch_and_decrypt_lan_sync,
+        )
+
+        src = AppConfig()
+        src.set_provider_api_keys("gemini", ["AIzaSyProxyBypassFakeKey0123456789"])
+
+        with patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:1", "HTTPS_PROXY": "http://127.0.0.1:1"}):
+            with LanSyncServer(src, pin="123456", bind_host="127.0.0.1", advertised_host="127.0.0.1", ttl_s=15.0) as srv:
+                bundle = fetch_and_decrypt_lan_sync(srv.pairing_qr_text, "123456")
+                self.assertEqual(bundle["keys"]["provider_api_key_pools"]["gemini"], ["AIzaSyProxyBypassFakeKey0123456789"])
+
+            with LanSyncServer(src, pin="123456", bind_host="127.0.0.1", advertised_host="127.0.0.1", ttl_s=15.0) as srv_lock:
+                bad_url = f"http://127.0.0.1:{srv_lock.port}/sync?token=BAD"
+                for _ in range(MAX_LAN_INVALID_ATTEMPTS):
+                    with self.assertRaises(QRAuthError):
+                        fetch_and_decrypt_lan_sync(bad_url, "123456")
+
+    def test_ai_help_accepts_hardware_profile_to_dict(self) -> None:
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.ai_help import build_ai_help_context
+        from tuxthographe.core.hardware_probe import GpuInfo, HardwareProfile
+
+        hw = HardwareProfile(
+            ram_total_mb=16384,
+            primary_gpu=GpuInfo(name="RTX Test", vendor="nvidia", vram_mb=8192, backend="vulkan"),
+            recommended_tier="puissant",
+        )
+        ctx = build_ai_help_context(AppConfig(), hardware_snapshot=hw.to_dict())
+        self.assertIn("16 Go RAM", ctx.ram_summary)
+        self.assertIn("accélération graphique", ctx.gpu_summary)
+        self.assertIn("8,0 Go", ctx.gpu_summary)
+        self.assertIn("Palier 2", ctx.recommended_tier)
+
+    def test_p5_segmented_button_wcag_and_ui_regressions(self) -> None:
+        import os
+        import queue
+        import tempfile
+        from unittest.mock import MagicMock, patch
+
+        from tuxthographe.config import AppConfig
+        from tuxthographe.controller import TuxthographeController
+        from tuxthographe.theme import ALL_PALETTES, contrast_ratio
+        from tuxthographe.ui import TuxthographeApp, segmented_button_colors
+        from tuxthographe.ui.modals import CrashReportModal, QRTransferModal
+        from tuxthographe.updater import UpdateCheckResult
+
+        # 1. Contrastes WCAG AA/AAA sur tous les états de CTkSegmentedButton
+        for name, pal in ALL_PALETTES.items():
+            target = 7.0 if name == "high_contrast" else 4.5
+            cols = segmented_button_colors(pal)
+            for key in ("selected_color", "selected_hover_color", "unselected_color", "unselected_hover_color"):
+                with self.subTest(palette=name, state=key):
+                    self.assertGreaterEqual(contrast_ratio(cols["text_color"], cols[key]), target)
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            with patch.dict(os.environ, {"TUXTHOGRAPHE_CONFIG_PATH": str(cfg_path)}):
+                cfg = AppConfig(wizard_completed=True, auto_check_updates=False)
+                q: "queue.Queue[tuple[str, object]]" = queue.Queue()
+                mock_ops = MagicMock()
+                mock_ops.IS_PLATFORM_MODULE = False
+                mock_ops.GlobalHotkeyManager.return_value.start.return_value = []
+                ctrl = TuxthographeController(config=cfg, ui_queue=q, ops_module=mock_ops)
+                app = TuxthographeApp(config=cfg, controller=ctrl, ui_queue=q, enable_tray=False)
+                try:
+                    app.root.withdraw()
+                    app.root.update()
+
+                    # 2. toggle_pause met bien à jour controller.is_paused et l'état UI
+                    self.assertFalse(ctrl.is_paused)
+                    app.toggle_pause()
+                    self.assertTrue(ctrl.is_paused)
+                    self.assertTrue(ctrl.paused)
+                    self.assertEqual(app._current_view._pause_btn.cget("text"), "Reprendre")
+                    app.toggle_pause()
+                    self.assertFalse(ctrl.is_paused)
+                    self.assertEqual(app._current_view._pause_btn.cget("text"), "Mettre en pause")
+
+                    # 3. _start_silent_update_check & check_updates_manual sans TypeError
+                    fake_res = UpdateCheckResult(
+                        status="up_to_date",
+                        current_version="0.5.0-dev",
+                        latest_version="0.5.0-dev",
+                        update_available=False,
+                    )
+                    with patch("tuxthographe.ui.app.GitHubUpdateChecker") as mock_cls:
+                        mock_cls.return_value.check_for_update.return_value = fake_res
+                        app._start_silent_update_check()
+                        app.check_updates_manual()
+                        # Attends brièvement les threads daemon
+                        import time
+                        deadline = time.monotonic() + 2.0
+                        while time.monotonic() < deadline and mock_cls.return_value.check_for_update.call_count < 2:
+                            time.sleep(0.02)
+                        self.assertGreaterEqual(mock_cls.return_value.check_for_update.call_count, 2)
+                        for call in mock_cls.call_args_list:
+                            self.assertNotIn("include_prereleases", call.kwargs)
+                        for call in mock_cls.return_value.check_for_update.call_args_list:
+                            self.assertNotIn("min_interval_hours", call.kwargs)
+                            self.assertIn("allow_prerelease", call.kwargs)
+
+                    # 4. CrashReportModal place la description dans payload["summary"] et sanitise les secrets
+                    fake_key = "AIzaSyModalSecretKey0123456789abcd"
+                    cfg.set_provider_api_key("gemini", fake_key)
+                    modal = CrashReportModal(app.root, cfg, is_crash=False, palette=app.palette)
+                    try:
+                        modal._desc_entry.insert("1.0", f"Bug avec {fake_key} dans C:\\Users\\Bob\\file.py")
+                        cur = modal._current_payload()
+                        self.assertIn("Bug avec", cur["summary"])
+                        self.assertNotIn(fake_key, cur["summary"])
+                        self.assertNotIn("Bob", cur["summary"])
+                    finally:
+                        modal.destroy()
+
+                    # 5. QRTransferModal._has_any_key ignore les clés env-only
+                    env_only_cfg = AppConfig()
+                    with patch.dict(os.environ, {"GEMINI_API_KEY": "AIzaSyEnvOnlyKey1234567890abcd"}):
+                        qr = QRTransferModal(app.root, env_only_cfg, palette=app.palette)
+                        try:
+                            self.assertFalse(qr._has_any_key())
+                        finally:
+                            qr._close()
+
+                    # 6. _handle_ui_event("export_report", None) exporte proprement
+                    fake_md = Path(td) / "report.md"
+                    fake_json = Path(td) / "report.json"
+                    with (
+                        patch.object(ctrl, "export_debug_reports", return_value=(fake_md, fake_json)) as mock_exp,
+                        patch("tuxthographe.ui.app.safe_open_path") as mock_open,
+                    ):
+                        app._handle_ui_event("export_report", None)
+                        mock_exp.assert_called_once()
+                        mock_open.assert_called_once_with(fake_md.parent)
+                finally:
+                    app.quit_app(force=True)
+
+
+class TestPalier8UXPolishAndAccessibility(unittest.TestCase):
+    """Tests autonomes Palier 8 : zéro jargon, tutoiement cohérent (zéro vouvoiement), WCAG AA/AAA, clavier/focus & 4 parcours proches."""
+
+    _TRIAL_SENTENCE_Q82 = (
+        "Chacque faute d ortographe en francais et un marqeur social inportant "
+        "entre les diferente classe social. Corigé ses faute floute ces différances."
+    )
+
+    _FORBIDDEN_JARGON = (
+        "DPAPI",
+        "manifest.json",
+        "owner/repo",
+        "Diff",
+        "tok",
+        "timeout",
+        "stdout",
+        "UIA",
+        "SSE",
+        "TTFT",
+        "mmap",
+        "snippet",
+        "payload",
+        "regex",
+    )
+    _FORBIDDEN_VOUVOIEMENT_PATTERN = (
+        r"(?i)\b(?:"
+        r"vous|votre|vos|veuillez|vérifiez|choisissez|ajoutez|sélectionnez|"
+        r"touchez|cliquez|appuyez|collez|essayez|réessayez|installez|activez|"
+        r"fermez|patientez|rechargez|utilisez|passez|ajustez|surlignez|copiez|"
+        r"remettez|relancez|gardez|scannez|saisissez|ouvrez|revenez|modifiez|"
+        r"testez|connectez|basculez|pouvez|pourrez|souhaitez|préférez|"
+        r"(?<!toutes\s)faites|corrigez|reformulez|autorisez|visez|pressez|changez"
+        r")\b"
+    )
+
+    @staticmethod
+    def _collect_widget_texts(root_widget) -> list[str]:
+        import customtkinter as ctk
+
+        texts: list[str] = []
+        stack = [root_widget]
+        while stack:
+            w = stack.pop()
+            for attr in ("text", "placeholder_text"):
+                try:
+                    val = w.cget(attr)
+                    if isinstance(val, str) and val.strip():
+                        texts.append(val.strip())
+                except Exception:
+                    pass
+            if isinstance(w, (ctk.CTkSegmentedButton, ctk.CTkOptionMenu)):
+                try:
+                    vals = w.cget("values")
+                    if isinstance(vals, (list, tuple)):
+                        for item in vals:
+                            if isinstance(item, str) and item.strip():
+                                texts.append(item.strip())
+                except Exception:
+                    pass
+            try:
+                stack.extend(w.winfo_children())
+            except Exception:
+                pass
+        return texts
+
+    def _assert_clean_copy(self, texts: list[str], context_label: str) -> None:
+        import re
+
+        for txt in texts:
+            if isinstance(txt, str) and re.fullmatch(r"TUX-[A-Z0-9-]+", txt.strip()):
+                continue
+            for term in self._FORBIDDEN_JARGON:
+                self.assertIsNone(
+                    re.search(rf"(?<!\w){re.escape(term)}(?!\w)", txt, re.IGNORECASE),
+                    f"[{context_label}] Jargon interdit '{term}' trouvé dans : {txt!r}",
+                )
+            m_vouv = re.search(self._FORBIDDEN_VOUVOIEMENT_PATTERN, txt)
+            self.assertIsNone(
+                m_vouv,
+                f"[{context_label}] Vouvoiement '{m_vouv.group(0) if m_vouv else ''}' trouvé dans : {txt!r}",
+            )
+
+    def test_p8_zero_jargon_in_simple_mode_desktop(self) -> None:
+        import os
+        import queue
+        import tempfile
+        from unittest.mock import MagicMock, patch
+
+        from tuxthographe.config import AppConfig
+        from tuxthographe.controller import TuxthographeController
+        from tuxthographe.core.ai_help import build_desktop_ai_help_action
+        from tuxthographe.core.error_catalog import ERROR_CATALOG
+        from tuxthographe.core.natural_style import STYLE_UI_COPY
+        from tuxthographe.ui import TuxthographeApp
+        from tuxthographe.ui.modals import (
+            AIHelpModal,
+            CrashReportModal,
+            ErrorCatalogModal,
+            MeteredDownloadConfirmModal,
+            QRTransferModal,
+            UpdateAvailableModal,
+        )
+        from tuxthographe.updater import UpdateCheckResult
+
+        # 1. Catalogue d'erreurs & textes pédagogiques (+ action Aide IA)
+        catalog_texts: list[str] = [build_desktop_ai_help_action("test").user_instruction_fr]
+        for desc in ERROR_CATALOG.values():
+            catalog_texts.extend([desc.title, desc.message, *desc.actions])
+        self._assert_clean_copy(catalog_texts, "ERROR_CATALOG")
+
+        style_texts: list[str] = []
+        for section in STYLE_UI_COPY.values():
+            style_texts.extend(section.values())
+        self._assert_clean_copy(style_texts, "STYLE_UI_COPY")
+
+        # 2. Toutes les vues simples + tutoriel complet + 6 modales
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            with patch.dict(os.environ, {"TUXTHOGRAPHE_CONFIG_PATH": str(cfg_path)}):
+                cfg = AppConfig(wizard_completed=True, advanced_mode=False, auto_check_updates=False)
+                q: "queue.Queue[tuple[str, object]]" = queue.Queue()
+                mock_ops = MagicMock()
+                mock_ops.IS_PLATFORM_MODULE = False
+                mock_ops.GlobalHotkeyManager.return_value.start.return_value = []
+                ctrl = TuxthographeController(config=cfg, ui_queue=q, ops_module=mock_ops)
+                app = TuxthographeApp(config=cfg, controller=ctrl, ui_queue=q, enable_tray=False)
+                try:
+                    app.root.withdraw()
+                    app.root.update()
+
+                    for pid in app.get_visible_nav_ids():
+                        app.show_page(pid)
+                        app.root.update()
+                        self._assert_clean_copy(
+                            self._collect_widget_texts(app._current_view),
+                            f"View:{pid}",
+                        )
+                        if pid == "home":
+                            self.assertEqual(
+                                app._current_view._sandbox_input.get("1.0", "end-1c").strip(),
+                                self._TRIAL_SENTENCE_Q82,
+                            )
+                    self._assert_clean_copy(
+                        self._collect_widget_texts(app._sidebar),
+                        "Sidebar",
+                    )
+
+                    # Tutoriel complet (online + offline)
+                    app.open_wizard()
+                    wiz = app._wizard
+                    assert wiz is not None
+                    wiz.withdraw()
+                    for branch in ("online", "offline"):
+                        wiz.chosen_branch = branch
+                        for step in (1, 2, 3, 4):
+                            wiz.go_to_step(step)
+                            wiz.update()
+                            self._assert_clean_copy(
+                                self._collect_widget_texts(wiz),
+                                f"Wizard:{branch}:step{step}",
+                            )
+                            if step == 4:
+                                self.assertEqual(
+                                    wiz._trial_box.get("1.0", "end-1c").strip(),
+                                    self._TRIAL_SENTENCE_Q82,
+                                )
+                    wiz._skip_for_now()
+
+                    # 6 modales
+                    for code in ERROR_CATALOG:
+                        m = ErrorCatalogModal(app.root, code, palette=app.palette, ico_path=app.ico_path)
+                        self._assert_clean_copy(self._collect_widget_texts(m), f"ErrorModal:{code}")
+                        m.destroy()
+
+                    m_ai = AIHelpModal(app.root, cfg, palette=app.palette, ico_path=app.ico_path)
+                    self._assert_clean_copy(self._collect_widget_texts(m_ai), "AIHelpModal")
+                    m_ai.destroy()
+
+                    m_qr = QRTransferModal(app.root, cfg, palette=app.palette, ico_path=app.ico_path)
+                    self._assert_clean_copy(self._collect_widget_texts(m_qr), "QRTransferModal")
+                    m_qr._close()
+
+                    m_cr = CrashReportModal(app.root, cfg, is_crash=False, palette=app.palette, ico_path=app.ico_path)
+                    self._assert_clean_copy(self._collect_widget_texts(m_cr), "CrashReportModal")
+                    m_cr.destroy()
+
+                    m_upd = UpdateAvailableModal(
+                        app.root,
+                        UpdateCheckResult(
+                            status="update_available",
+                            current_version="0.5.0-dev",
+                            latest_version="0.5.1",
+                            update_available=True,
+                            release_notes="Corrections mineures.",
+                        ),
+                        cfg,
+                        palette=app.palette,
+                        ico_path=app.ico_path,
+                    )
+                    self._assert_clean_copy(self._collect_widget_texts(m_upd), "UpdateAvailableModal")
+                    m_upd.destroy()
+
+                    m_met = MeteredDownloadConfirmModal(
+                        app.root,
+                        item_label="Grammalecte",
+                        size_label="6,4 Mo",
+                        palette=app.palette,
+                        ico_path=app.ico_path,
+                    )
+                    self._assert_clean_copy(self._collect_widget_texts(m_met), "MeteredDownloadConfirmModal")
+                    m_met.destroy()
+                finally:
+                    app.quit_app(force=True)
+
+    def test_p8_wcag_keyboard_focus_rings_and_double_encoding_desktop(self) -> None:
+        import os
+        import queue
+        import tempfile
+        from unittest.mock import MagicMock, patch
+
+        import customtkinter as ctk
+
+        from tuxthographe.config import AppConfig
+        from tuxthographe.controller import TuxthographeController
+        from tuxthographe.theme import ALL_PALETTES, contrast_ratio
+        from tuxthographe.toast import StatusToast
+        from tuxthographe.ui import (
+            TuxthographeApp,
+            checkbox_colors,
+            option_menu_colors,
+            segmented_button_colors,
+            switch_colors,
+        )
+        from tuxthographe.ui.helpers import badge_colors_for_kind
+        from tuxthographe.updater import UpdateCheckResult
+
+        # 1. Contrastes WCAG AA (4.5:1) / AAA Contraste élevé (7.0:1)
+        for name, pal in ALL_PALETTES.items():
+            target = 7.0 if name == "high_contrast" else 4.5
+            opt = option_menu_colors(pal)
+            chk = checkbox_colors(pal)
+            sw = switch_colors(pal)
+            seg = segmented_button_colors(pal)
+            pairs = [
+                ("option_menu_main", opt["text_color"], opt["fg_color"]),
+                ("option_menu_dropdown", opt["dropdown_text_color"], opt["dropdown_fg_color"]),
+                ("checkbox_label", chk["text_color"], pal.surface),
+                ("checkbox_mark", chk["checkmark_color"], chk["fg_color"]),
+                ("switch_label", sw["text_color"], pal.surface),
+                ("seg_selected", seg["text_color"], seg["selected_color"]),
+                ("seg_unselected", seg["text_color"], seg["unselected_color"]),
+            ]
+            for kind in ("cloud", "local", "classic", "offline"):
+                bg, fg = badge_colors_for_kind(kind, pal)
+                pairs.append((f"badge_{kind}", fg, bg))
+            for tkind, (_acc, tbg, _tbd, tfg) in pal.toast_styles.items():
+                pairs.append((f"toast_{tkind}", tfg, tbg))
+            for label, fg, bg in pairs:
+                with self.subTest(palette=name, pair=label):
+                    ratio = contrast_ratio(fg, bg)
+                    self.assertGreaterEqual(ratio, target, f"{name} {label}: {ratio:.2f} < {target}")
+
+        # Double encodage symboles distincts sur toasts
+        self.assertEqual(len(set(StatusToast.SYMBOLS.values())), len(StatusToast.SYMBOLS))
+
+        # 2. Navigation clavier (Ctrl+1..4, Ctrl+5..7 bloqués en Simple, F1, Échap) + focus rings
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            with patch.dict(os.environ, {"TUXTHOGRAPHE_CONFIG_PATH": str(cfg_path)}):
+                cfg = AppConfig(wizard_completed=True, advanced_mode=False, auto_check_updates=False)
+                q: "queue.Queue[tuple[str, object]]" = queue.Queue()
+                mock_ops = MagicMock()
+                mock_ops.IS_PLATFORM_MODULE = False
+                mock_ops.GlobalHotkeyManager.return_value.start.return_value = []
+                ctrl = TuxthographeController(config=cfg, ui_queue=q, ops_module=mock_ops)
+                app = TuxthographeApp(config=cfg, controller=ctrl, ui_queue=q, enable_tray=False)
+                try:
+                    app.root.withdraw()
+                    app.root.update()
+
+                    # Focus rings posés dans la barre latérale et la vue active
+                    def _count_bound(root_w) -> int:
+                        cnt = 0
+                        stack = [root_w]
+                        while stack:
+                            w = stack.pop()
+                            if isinstance(
+                                w,
+                                (ctk.CTkButton, ctk.CTkEntry, ctk.CTkTextbox, ctk.CTkCheckBox, ctk.CTkSwitch, ctk.CTkOptionMenu),
+                            ) and getattr(w, "_tux_focus_ring_bound", False):
+                                cnt += 1
+                            try:
+                                stack.extend(w.winfo_children())
+                            except Exception:
+                                pass
+                        return cnt
+
+                    self.assertGreaterEqual(_count_bound(app._sidebar), 4)
+                    self.assertGreaterEqual(_count_bound(app._current_view), 4)
+
+                    # Ctrl+2..4 fonctionnent en Mode Simple ; Ctrl+5 ignoré
+                    app.show_page("engines")
+                    self.assertEqual(app._active_page, "engines")
+                    app.show_page("modes")
+                    self.assertEqual(app._active_page, "home")
+
+                    # Échap vide la recherche Historique puis retourne à l'Accueil
+                    app.show_page("history")
+                    app._current_view._search_entry.insert(0, "bonjour")
+                    app._on_root_escape()
+                    self.assertEqual(app._current_view._search_entry.get(), "")
+                    self.assertEqual(app._active_page, "history")
+                    app._on_root_escape()
+                    self.assertEqual(app._active_page, "home")
+
+                    # Bannière MAJ avec symbole ↑
+                    app._available_update = UpdateCheckResult(
+                        status="update_available",
+                        current_version="0.5.0-dev",
+                        latest_version="0.5.1",
+                        update_available=True,
+                    )
+                    app._current_view.refresh_banners()
+                    banner_texts = self._collect_widget_texts(app._current_view._banner_container)
+                    self.assertTrue(any("↑" in t for t in banner_texts))
+
+                    # 4 échelles d'affichage
+                    for scale in (0.9, 1.0, 1.15, 1.3):
+                        app.set_ui_scale(scale)
+                        app.root.update()
+                        self.assertGreaterEqual(_count_bound(app._current_view), 4)
+                finally:
+                    app.quit_app(force=True)
+
+    def test_p8_e2e_relative_journeys_and_full_wizard(self) -> None:
+        import os
+        import queue
+        import tempfile
+        from unittest.mock import MagicMock, patch
+
+        from tuxthographe.config import AppConfig, load_config
+        from tuxthographe.controller import TuxthographeController
+        from tuxthographe.core.hardware_probe import HardwareProfile
+        from tuxthographe.core.qr_transfer import decrypt_keys_payload, encrypt_keys_payload
+        from tuxthographe.llm_common import CorrectionResult
+        from tuxthographe.ui import TuxthographeApp
+        from tuxthographe.ui.views.local_ai import LocalAIPanel
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            with patch.dict(os.environ, {"TUXTHOGRAPHE_CONFIG_PATH": str(cfg_path)}):
+                # Parcours 1 : « Ma mère sur Windows 11 avec clé Gemini »
+                cfg = AppConfig(
+                    wizard_completed=False,
+                    advanced_mode=False,
+                    tray_hint_shown=False,
+                    auto_check_updates=False,
+                )
+                q: "queue.Queue[tuple[str, object]]" = queue.Queue()
+                mock_ops = MagicMock()
+                mock_ops.IS_PLATFORM_MODULE = False
+                mock_ops.GlobalHotkeyManager.return_value.start.return_value = []
+                ctrl = TuxthographeController(config=cfg, ui_queue=q, ops_module=mock_ops)
+                app = TuxthographeApp(config=cfg, controller=ctrl, ui_queue=q, enable_tray=False)
+                try:
+                    app.root.withdraw()
+                    app.open_wizard()
+                    wiz = app._wizard
+                    assert wiz is not None
+                    wiz.withdraw()
+                    # Étape 2 En ligne : collage clé Gemini auto-détectée & persistée
+                    wiz.go_to_step(2)
+                    wiz._wiz_key_entry.insert(0, "AIzaSyMomWindows11FakeKey012345")
+                    wiz._save_and_test_wiz_key()
+                    self.assertEqual(app.config.active_provider, "gemini")
+                    self.assertTrue(load_config(cfg_path).get_stored_api_key("gemini").startswith("AIzaSyMom"))
+                    # Étape 3 : touches visuelles FR
+                    wiz.go_to_step(3)
+                    step3_txt = " ".join(self._collect_widget_texts(wiz))
+                    for key_lbl in ("Ctrl", "Maj", "Espace"):
+                        self.assertIn(key_lbl, step3_txt)
+                    # Étape 4 : bouton Aide IA présent + essai mocké OK
+                    wiz.go_to_step(4)
+                    self.assertTrue(bool(wiz._help_btn.winfo_manager()))
+                    with patch.object(
+                        ctrl,
+                        "run_sandbox_test",
+                        return_value=CorrectionResult(
+                            text="Salut, on se retrouve demain vers 10h pour le café ?",
+                            model="gemini-test",
+                            latency_ms=120,
+                        ),
+                    ):
+                        wiz._run_trial("fast")
+                        wiz.update()
+                    wiz._finish()
+                    self.assertTrue(app.config.wizard_completed)
+                    self.assertEqual(len(app.get_visible_nav_ids()), 4)
+                    self.assertIn("Gemini", app._sidebar_badge_lbl.cget("text"))
+
+                    # 1re fermeture vers tray
+                    app._enable_tray = True
+                    app.tray.started = True
+                    app.hide_to_tray()
+                    self.assertTrue(app.config.tray_hint_shown)
+                    app._enable_tray = False
+                    app.tray.started = False
+
+                    # Parcours 3 : QR PC -> Android (compact < 600 o, PIN 6 chiffres)
+                    qr_modal = app.open_qr_modal()
+                    try:
+                        pin = qr_modal.pin
+                        self.assertEqual(len(pin), 6)
+                        qr_str = encrypt_keys_payload(app.config, pin)
+                        self.assertLess(len(qr_str), 600)
+                        dec = decrypt_keys_payload(qr_str, pin)
+                        self.assertIn("gemini", dec["provider_api_key_pools"])
+                    finally:
+                        qr_modal._close()
+
+                    # Parcours 4 : Erreur TUX-PRIV-BLOCK -> Aide (mon IA) -> Bug Report anonyme
+                    err_m = app.open_error_modal("TUX-PRIV-BLOCK")
+                    self.assertIsNotNone(err_m.install_offline_btn)
+                    err_m.destroy()
+
+                    ai_m = app.open_ai_help_modal(current_screen="Accueil", last_error_code="TUX-PRIV-BLOCK")
+                    self.assertFalse(ai_m.has_external_ai_buttons)
+                    self.assertNotIn("AIzaSyMom", ai_m.copied_prompt)
+                    self.assertIn("TUX-PRIV-BLOCK", ai_m.copied_prompt)
+                    ai_m.destroy()
+
+                    bug_m = app.open_bug_report_modal()
+                    self.assertFalse(bug_m.has_contact_field)
+                    bug_m._desc_entry.insert("1.0", "Souci avec AIzaSyMomWindows11FakeKey012345")
+                    pl = bug_m._current_payload()
+                    self.assertNotIn("AIzaSyMom", pl["summary"])
+                    bug_m.destroy()
+
+                    # Parcours 2 : « Vieux PC 4 Go hors-ligne (Grammalecte) »
+                    low_ram_hw = HardwareProfile(
+                        ram_total_mb=4096,
+                        ram_available_mb=1800,
+                        cpu_physical_cores=2,
+                        has_avx2=True,
+                        recommended_tier="classique",
+                        effective_tier="classique",
+                    )
+                    app.config.advanced_mode = False
+                    app.config.routing_policy = "private_strict"
+                    with (
+                        patch("tuxthographe.ui.wizard.probe_hardware", return_value=low_ram_hw),
+                        patch("tuxthographe.ui.views.local_ai.probe_hardware", return_value=low_ram_hw),
+                    ):
+                        app.open_wizard()
+                        wiz2 = app._wizard
+                        assert wiz2 is not None
+                        wiz2.withdraw()
+                        wiz2.chosen_branch = "offline"
+                        wiz2.go_to_step(2)
+                        wiz2_txt = " ".join(self._collect_widget_texts(wiz2))
+                        self.assertIn("Grammalecte", wiz2_txt)
+                        self.assertNotIn("Qwen3 1.7B", wiz2_txt)
+                        self.assertNotIn("Qwen3 4B", wiz2_txt)
+                        wiz2._skip_for_now()
+
+                        panel_simple = LocalAIPanel(app.root, app, app.palette)
+                        simple_txt = " ".join(self._collect_widget_texts(panel_simple))
+                        self.assertIn("Grammalecte", simple_txt)
+                        self.assertNotIn("Qwen3 1.7B", simple_txt)
+                        self.assertNotIn("Qwen3 4B", simple_txt)
+                        panel_simple.destroy()
+
+                        # En Mode Avancé, les modèles IA locaux réapparaissent (override manuel)
+                        app.config.advanced_mode = True
+                        panel_adv = LocalAIPanel(app.root, app, app.palette)
+                        adv_txt = " ".join(self._collect_widget_texts(panel_adv))
+                        self.assertIn("Grammalecte", adv_txt)
+                        self.assertIn("Qwen3", adv_txt)
+                        panel_adv.destroy()
+                finally:
+                    app.quit_app(force=True)
+
+
+class TestPalier9PackagingAndRelease(unittest.TestCase):
+    """Tests d'intégrité packaging multi-OS, binaire gelé, doc proches et audits v0.5.0."""
+
+    def test_p9_versions_aligned_to_0_5_0(self) -> None:
+        from tuxthographe import __version__
+
+        self.assertEqual(__version__, "0.5.0")
+        import re
+
+        android_ver = (REPO_ROOT / "android" / "version.properties").read_text(encoding="utf-8")
+        m_code = re.search(r"^VERSION_CODE=(\d+)\s*$", android_ver, flags=re.MULTILINE)
+        self.assertIsNotNone(m_code, f"VERSION_CODE introuvable dans {android_ver!r}")
+        assert m_code is not None
+        self.assertGreaterEqual(int(m_code.group(1)), 15)
+        self.assertIn("VERSION_NAME=0.5.0", android_ver)
+
+        flake_txt = (REPO_ROOT / "flake.nix").read_text(encoding="utf-8")
+        self.assertIn('version = "0.5.0";', flake_txt)
+        for rel in ("README.md", "CHANGELOG.md", "AGENTS.md", "docs/GUIDE_PROCHES.md", "docs/AIDE_IA.md"):
+            txt = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("0.5.0", txt, f"{rel} ne mentionne pas 0.5.0")
+
+    def test_p9_frozen_resource_resolution_and_startup_command(self) -> None:
+        import sys
+        import tempfile
+        from unittest.mock import patch
+        from tuxthographe import config as cfg_mod
+        from tuxthographe import updater as upd_mod
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bundle = Path(tmp) / "_internal"
+            (bundle / "assets").mkdir(parents=True)
+            manifest = bundle / "models_manifest.json"
+            manifest.write_text('{"manifest_version": 1}', encoding="utf-8")
+            ico = bundle / "assets" / "tux_professor.ico"
+            ico.write_bytes(b"ICO")
+            fake_exe = Path(tmp) / "Tuxthographe.exe"
+            fake_exe.write_bytes(b"EXE")
+
+            with (
+                patch.object(sys, "frozen", True, create=True),
+                patch.object(sys, "_MEIPASS", str(bundle), create=True),
+                patch.object(sys, "executable", str(fake_exe)),
+            ):
+                self.assertEqual(cfg_mod.get_bundle_root(), bundle)
+                self.assertEqual(cfg_mod.resolve_resource_path("models_manifest.json"), manifest)
+                self.assertEqual(cfg_mod.resolve_resource_path("assets/tux_professor.ico"), ico)
+                cmd = cfg_mod._build_startup_command()
+                self.assertIn("Tuxthographe.exe", cmd)
+                self.assertIn("--minimized", cmd)
+                self.assertNotIn("main.py", cmd)
+
+                status = upd_mod.get_install_status(metadata_path=Path(tmp) / "absent_source.json")
+                self.assertTrue(status["frozen"])
+                self.assertTrue(status["is_installed"])
+
+    def test_p9_download_and_launch_github_update_sha_and_metered(self) -> None:
+        import hashlib
+        import os
+        import tempfile
+        from unittest.mock import patch
+        import httpx
+        from tuxthographe.updater import UpdateAsset, UpdateCheckResult, download_and_launch_github_update
+
+        payload = b"MZ-fake-tux-setup-binary"
+        good_sha = hashlib.sha256(payload).hexdigest()
+        bad_sha = "0" * 64
+
+        def _handler(req: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200,
+                content=payload,
+                headers={"Content-Length": str(len(payload))},
+            )
+
+        transport = httpx.MockTransport(_handler)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            ok_update = UpdateCheckResult(
+                status="update_available",
+                current_version="0.5.0",
+                latest_version="0.5.1",
+                update_available=True,
+                asset=UpdateAsset(
+                    name="Tuxthographe-Setup-0.5.1.exe",
+                    download_url="https://example.test/Tuxthographe-Setup-0.5.1.exe",
+                    size_bytes=len(payload),
+                    sha256=good_sha,
+                ),
+            )
+            with patch("tuxthographe.updater.subprocess.Popen") as mock_popen:
+                ok, msg, path = download_and_launch_github_update(
+                    ok_update,
+                    dest_dir=dest,
+                    transport=transport,
+                    launch=True,
+                )
+            self.assertTrue(ok, msg)
+            self.assertIsNotNone(path)
+            assert path is not None
+            self.assertTrue(path.exists())
+            if os.name == "nt":
+                mock_popen.assert_called_once()
+
+            bad_update = UpdateCheckResult(
+                status="update_available",
+                current_version="0.5.0",
+                latest_version="0.5.1",
+                update_available=True,
+                asset=UpdateAsset(
+                    name="Tuxthographe-Setup-0.5.1-bad.exe",
+                    download_url="https://example.test/Tuxthographe-Setup-0.5.1-bad.exe",
+                    size_bytes=len(payload),
+                    sha256=bad_sha,
+                ),
+            )
+            ok_bad, msg_bad, path_bad = download_and_launch_github_update(
+                bad_update,
+                dest_dir=dest,
+                transport=transport,
+                launch=False,
+            )
+            self.assertFalse(ok_bad)
+            self.assertIn("SHA-256", msg_bad)
+            self.assertIsNone(path_bad)
+
+            class _MeteredProbe:
+                def get_status(self):
+                    return type("Net", (), {"online": True, "metered": True, "reason": "4G"})()
+
+                def is_online(self) -> bool:
+                    return True
+
+            ok_met, msg_met, _ = download_and_launch_github_update(
+                ok_update,
+                dest_dir=dest / "metered",
+                transport=transport,
+                network_probe=_MeteredProbe(),
+                allow_metered=False,
+                launch=False,
+            )
+            self.assertFalse(ok_met)
+            self.assertTrue(msg_met)
+
+    def test_p9_bug_reporter_worker_url_precedence(self) -> None:
+        import os
+        from unittest.mock import patch
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core import bug_reporter as br
+
+        cfg = AppConfig(bug_report_worker_url="https://cfg.example/report")
+        with (
+            patch.object(br, "DEFAULT_REPORTS_WORKER_URL", "https://default.example/report"),
+            patch.dict(os.environ, {}, clear=False),
+        ):
+            os.environ.pop(br.REPORTS_WORKER_ENV_VAR, None)
+            self.assertEqual(br.resolve_worker_url(cfg), "https://cfg.example/report")
+            self.assertEqual(br.resolve_worker_url(AppConfig(bug_report_worker_url="")), "https://default.example/report")
+            with patch.dict(os.environ, {br.REPORTS_WORKER_ENV_VAR: "https://env.example/report"}):
+                self.assertEqual(br.resolve_worker_url(cfg), "https://env.example/report")
+
+    def test_p9_packaging_installers_workflows_and_encodings(self) -> None:
+        # 1. Fichiers packaging & exception .gitignore
+        gitignore = (REPO_ROOT / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("!packaging/**/*.spec", gitignore)
+        self.assertIn("release-dist/", gitignore)
+
+        self.assertTrue((REPO_ROOT / "requirements-build.txt").exists())
+        spec_txt = (REPO_ROOT / "packaging" / "tuxthographe.spec").read_text(encoding="utf-8")
+        for token in ("models_manifest.json", "CREDITS.md", "docs", "customtkinter", "pystray._win32"):
+            self.assertIn(token, spec_txt)
+
+        iss_txt = (REPO_ROOT / "packaging" / "windows" / "tuxthographe.iss").read_text(encoding="utf-8")
+        self.assertIn("PrivilegesRequired=lowest", iss_txt)
+        self.assertIn("AppMutex=Tuxthographe_SingleInstance_Mutex", iss_txt)
+        self.assertIn("{localappdata}\\Tuxthographe", iss_txt)
+
+        # 2. Encodages UTF-8 BOM sur tous les .ps1 requis
+        for ps1_rel in (
+            "installers/windows/install_windows.ps1",
+            "installers/reports/deploy_worker.ps1",
+            "packaging/windows/build_windows_release.ps1",
+        ):
+            raw = (REPO_ROOT / ps1_rel).read_bytes()
+            self.assertTrue(raw.startswith(b"\xef\xbb\xbf"), f"BOM UTF-8 manquant dans {ps1_rel}")
+
+        # 3. Installateurs Windows & NixOS copient manifeste / crédits / docs
+        win_inst = (REPO_ROOT / "installers" / "windows" / "install_windows.ps1").read_text(encoding="utf-8-sig")
+        for token in ("models_manifest.json", "CREDITS.md", '"docs"'):
+            self.assertIn(token, win_inst)
+
+        nix_inst = (REPO_ROOT / "installers" / "nixos" / "install_nixos.sh").read_text(encoding="utf-8")
+        for token in ("models_manifest.json", "CREDITS.md", "$SOURCE_DIR/docs"):
+            self.assertIn(token, nix_inst)
+        self.assertNotIn("Retours & Debug", nix_inst)
+        self.assertNotIn("/nix/store/", nix_inst)
+
+        # 4. LF strict sur scripts Unix, Nix, workflows & version.properties
+        for lf_rel in (
+            "installers/nixos/install_nixos.sh",
+            "installers/nixos/update_nixos.sh",
+            "installers/nixos/uninstall_nixos.sh",
+            "run_tuxthographe.sh",
+            "packaging/linux/build_linux_portable.sh",
+            "flake.nix",
+            "shell.nix",
+            ".github/workflows/python-tests.yml",
+            ".github/workflows/android-apk.yml",
+            ".github/workflows/release.yml",
+            "android/version.properties",
+        ):
+            raw = (REPO_ROOT / lf_rel).read_bytes()
+            self.assertNotIn(b"\r\n", raw, f"CRLF interdit dans {lf_rel}")
+
+        # 5. Non-collision des tags v* entre android-apk.yml et release.yml
+        android_wf = (REPO_ROOT / ".github" / "workflows" / "android-apk.yml").read_text(encoding="utf-8")
+        self.assertNotIn('- "v*"', android_wf)
+        self.assertNotIn("refs/tags/v", android_wf)
+
+        rel_wf = (REPO_ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        for token in (
+            '- "v*"',
+            "package-windows",
+            "package-linux",
+            "package-android",
+            "publish-release",
+            "SHA256SUMS.txt",
+            "windows-portable.zip",
+            "linux-portable.tar.gz",
+            "standard.apk",
+            "bulle.apk",
+            "BIND_ACCESSIBILITY_SERVICE",
+        ):
+            self.assertIn(token, rel_wf, f"release.yml manquant : {token}")
+
+    def test_p9_docs_guide_proches_and_aide_ia_tutoiement(self) -> None:
+        import re
+
+        vouvoiement_re = re.compile(
+            r"(?<![\w])(vous|votre|vos|cliquez|ajoutez|vérifiez|verifiez|utilisez|installez|ouvrez|lancez|appuyez|placez|notez|patientez|réessayez|reessayez|surlignez|choisissez|fermez|relancez|rechargez|copiez|enregistrez)(?![\w])",
+            re.IGNORECASE,
+        )
+        guide_proches = (REPO_ROOT / "docs" / "GUIDE_PROCHES.md").read_text(encoding="utf-8")
+        for heading in ("## 1. Installer sur Windows", "## 2. Installer sur Android", "## 3. En cas de souci"):
+            self.assertIn(heading, guide_proches)
+        self.assertEqual(vouvoiement_re.findall(guide_proches), [])
+        for jargon in ("DPAPI", "SSE", "TTFT", "mmap", "payload", "regex", "PyInstaller", "Inno Setup"):
+            self.assertNotIn(jargon, guide_proches)
+
+        aide_ia = (REPO_ROOT / "docs" / "AIDE_IA.md").read_text(encoding="utf-8")
+        # Ignore la ligne de consigne listant les mots techniques interdits
+        aide_lines = [l for l in aide_ia.splitlines() if "évite les mots comme" not in l.lower()]
+        self.assertEqual(vouvoiement_re.findall("\n".join(aide_lines)), [])
+
+
+class TestV05AuditRegressions(unittest.TestCase):
+    """Tests de non-régression issus de l'audit qualité/sécurité/concurrence v0.5."""
+
+    def test_bug_reporter_extracts_focus_chain_key(self) -> None:
+        from tuxthographe.core.bug_reporter import build_v2_report_payload
+
+        payload = build_v2_report_payload(
+            summary="Test focus chain",
+            trace_dict={
+                "app_exe": "code.exe",
+                "outcome": "failed",
+                "focus_details": {
+                    "chain": [
+                        {"depth": 0, "control_type": "Document", "class_name": "Chrome_RenderWidgetHostHWND"},
+                        {"depth": 1, "control_type": "Edit", "aria_role": "textbox"},
+                    ]
+                },
+            },
+        )
+        chain = payload.get("incident", {}).get("focus_chain", [])
+        self.assertTrue(len(chain) >= 2)
+
+    def test_ai_help_does_not_claim_local_llm_when_only_grammalecte_installed(self) -> None:
+        from tuxthographe.config import AppConfig
+        from tuxthographe.core.ai_help import build_ai_help_context
+
+        ctx = build_ai_help_context(
+            AppConfig(),
+            local_ai_snapshot={
+                "grammalecte_installed": True,
+                "installed_models": ["grammalecte-fr-2.3"],
+                "active_local_model": "",
+            },
+        )
+        self.assertIn("Grammalecte (sans IA)", ctx.offline_engines)
+        self.assertNotIn("IA locale installée", ctx.offline_engines)
+
+    def test_claude_sse_error_maps_rate_limit_and_auth_codes(self) -> None:
+        import json
+        import httpx
+        from tuxthographe.config import ModeConfig
+        from tuxthographe.core.http_transport import HTTPTransport
+        from tuxthographe.engines.claude import ClaudeAPIError, ClaudeEngine
+
+        for err_type, expected_code in (
+            ("rate_limit_error", 429),
+            ("authentication_error", 401),
+            ("permission_error", 403),
+            ("overloaded_error", 529),
+        ):
+            def _handler(request: httpx.Request, et: str = err_type) -> httpx.Response:
+                body = f'event: error\ndata: {json.dumps({"type": "error", "error": {"type": et, "message": "boom"}})}\n\n'
+                return httpx.Response(200, headers={"content-type": "text/event-stream"}, content=body.encode("utf-8"))
+
+            transport = HTTPTransport(http2=False)
+            transport._client = httpx.Client(transport=httpx.MockTransport(_handler))
+            engine = ClaudeEngine(api_key="sk-ant-test-key", transport=transport)
+            mcfg = ModeConfig(name="fast", label="Fast", hotkey="Ctrl+Shift+Space", provider="claude", model="claude-haiku-4-5")
+            with self.assertRaises(ClaudeAPIError) as cm:
+                engine.process_single_attempt("bonjour", mcfg, "sys", api_key="sk-ant-test-key", timeout_s=5.0, ttft_timeout_s=2.0)
+            self.assertEqual(cm.exception.status_code, expected_code)
+            transport.close()
+
+    def test_error_catalog_and_key_pool_use_http_word_boundaries(self) -> None:
+        from tuxthographe.core.error_catalog import classify_exception
+        from tuxthographe.core.key_pool import classify_quota_kind
+
+        desc = classify_exception(RuntimeError("timeout after 4020 ms waiting for response"))
+        self.assertNotEqual(desc.code, "TUX-API-402")
+        self.assertEqual(desc.code, "TUX-API-TIMEOUT")
+
+        kind, _cd = classify_quota_kind(0, "request id 14290 failed")
+        self.assertEqual(kind, "")
+
+    def test_local_runtime_rejects_path_traversal_filename(self) -> None:
+        import tempfile
+        from tuxthographe.core.local_runtime import install_local_model
+
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(ValueError):
+                install_local_model(
+                    {"id": "evil", "url": "https://example.com/a.gguf", "filename": "../escape.gguf"},
+                    Path(td),
+                )
+
+    def test_openai_compat_presets_and_groq_key_autodetect(self) -> None:
+        from tuxthographe.config import AppConfig
+        from tuxthographe.llm_common import detect_openai_compat_preset
+
+        cfg = AppConfig()
+        cfg.apply_openai_compat_preset("mistral", force_models=True)
+        self.assertEqual(cfg.active_provider, "openai_compatible")
+        self.assertEqual(cfg.openai_base_url, "https://api.mistral.ai/v1")
+        self.assertEqual(cfg.fast_mode.model, "mistral-small-latest")
+
+        cfg2 = AppConfig()
+        self.assertEqual(detect_openai_compat_preset("gsk_abcdef1234567890"), "groq")
+        cfg2.apply_provider_defaults("openai_compatible", api_key="gsk_abcdef1234567890")
+        self.assertEqual(cfg2.openai_base_url, "https://api.groq.com/openai/v1")
+        self.assertEqual(cfg2.fast_mode.model, "llama-3.1-8b-instant")
+        self.assertEqual(cfg2.reformulate_mode.model, "llama-3.3-70b-versatile")
+
+    def test_credits_md_exists_and_matches_android_asset(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        root_credits = root / "CREDITS.md"
+        android_credits = root / "android" / "app" / "src" / "main" / "assets" / "CREDITS.md"
+        self.assertTrue(root_credits.is_file())
+        self.assertTrue(android_credits.is_file())
+        self.assertEqual(root_credits.read_bytes(), android_credits.read_bytes())
+
+    def test_model_downloader_auto_retries_with_range_on_transient_error(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+        import httpx
+        from tuxthographe.core.model_downloader import ModelDownloader, DownloadHandle
+
+        payload = b"0123456789ABCDEF" * 512  # 8192 bytes
+        calls: list[str] = []
+
+        class _FlakyStream(httpx.SyncByteStream):
+            def __init__(self, data: bytes, cut_after: int | None = None) -> None:
+                self._data = data
+                self._cut_after = cut_after
+
+            def __iter__(self):
+                if self._cut_after is not None:
+                    yield self._data[:self._cut_after]
+                    raise httpx.ReadError("simulated network drop")
+                yield self._data
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            rng = request.headers.get("range", "")
+            calls.append(rng)
+            if not rng:
+                return httpx.Response(
+                    200,
+                    headers={"content-length": str(len(payload)), "accept-ranges": "bytes"},
+                    stream=_FlakyStream(payload, cut_after=4096),
+                )
+            start = int(rng.replace("bytes=", "").rstrip("-"))
+            chunk = payload[start:]
+            return httpx.Response(
+                206,
+                headers={
+                    "content-length": str(len(chunk)),
+                    "content-range": f"bytes {start}-{len(payload)-1}/{len(payload)}",
+                },
+                stream=_FlakyStream(chunk),
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            dest = Path(td) / "test.bin"
+            dl = ModelDownloader(chunk_size=4096, transport=httpx.MockTransport(_handler))
+            with patch("tuxthographe.core.model_downloader.time.sleep", return_value=None):
+                res = dl.download(
+                    "https://example.com/test.bin",
+                    dest,
+                    allow_metered=True,
+                    handle=DownloadHandle(),
+                    max_retries=2,
+                )
+            self.assertTrue(res.is_file())
+            self.assertEqual(res.read_bytes(), payload)
+            self.assertGreaterEqual(len(calls), 2)
+            self.assertEqual(calls[1], "bytes=4096-")
+
+    def test_controller_apply_config_skips_redundant_hotkey_reregister(self) -> None:
+        import queue
+        from unittest.mock import MagicMock
+        from tuxthographe.config import AppConfig
+        from tuxthographe.controller import TuxthographeController
+
+        cfg = AppConfig()
+        q: "queue.Queue[tuple[str, object]]" = queue.Queue()
+        mock_ops = MagicMock()
+        mock_ops.IS_PLATFORM_MODULE = False
+        mock_ops.GlobalHotkeyManager.return_value.update_hotkeys.return_value = []
+        ctrl = TuxthographeController(config=cfg, ui_queue=q, ops_module=mock_ops)
+        ctrl._hotkey_mgr = mock_ops.GlobalHotkeyManager.return_value
+        ctrl.apply_config(cfg)
+        ctrl.apply_config(cfg)
+        # 1 seul appel même après 2 apply_config avec les mêmes raccourcis
+        self.assertEqual(mock_ops.GlobalHotkeyManager.return_value.update_hotkeys.call_count, 1)
+        cfg.fast_mode.hotkey = "Ctrl+Shift+F8"
+        ctrl.apply_config(cfg)
+        self.assertEqual(mock_ops.GlobalHotkeyManager.return_value.update_hotkeys.call_count, 2)
+
+    def test_credits_modal_and_download_state_survives_tab_switch(self) -> None:
+        import os
+        import queue
+        import tempfile
+        from unittest.mock import MagicMock, patch
+        from tuxthographe.config import AppConfig
+        from tuxthographe.controller import TuxthographeController
+        from tuxthographe.ui.app import TuxthographeApp
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            with patch.dict(os.environ, {"TUXTHOGRAPHE_CONFIG_PATH": str(cfg_path)}):
+                cfg = AppConfig(wizard_completed=True, advanced_mode=False, auto_check_updates=False)
+                q: "queue.Queue[tuple[str, object]]" = queue.Queue()
+                mock_ops = MagicMock()
+                mock_ops.IS_PLATFORM_MODULE = False
+                mock_ops.GlobalHotkeyManager.return_value.start.return_value = []
+                ctrl = TuxthographeController(config=cfg, ui_queue=q, ops_module=mock_ops)
+                app = TuxthographeApp(config=cfg, controller=ctrl, ui_queue=q, enable_tray=False)
+                try:
+                    app.root.withdraw()
+                    app.root.update()
+
+                    # Modale À propos & Crédits
+                    app.open_credits_modal()
+                    app.root.update()
+                    self.assertIsNotNone(app._credits_modal)
+                    assert app._credits_modal is not None
+                    import customtkinter as ctk
+                    textboxes = [w for w in app._credits_modal.winfo_children()[0].winfo_children() if isinstance(w, ctk.CTkTextbox)]
+                    self.assertEqual(len(textboxes), 1)
+                    self.assertIn("Tuxthographe", textboxes[0].get("1.0", "end-1c"))
+                    app._credits_modal.destroy()
+                    app._credits_modal = None
+
+                    # État de téléchargement centralisé survit au changement d'onglet
+                    app.show_page("engines")
+                    app.root.update()
+                    received: list[dict] = []
+                    cb = received.append
+                    app.subscribe_local_download(cb)
+                    app._local_dl_state.update(
+                        active=True,
+                        paused=False,
+                        model_id="test-model",
+                        label="Modèle test",
+                        percent=42.0,
+                        status="downloading",
+                        status_text="42 %",
+                    )
+                    app._emit_local_download_state()
+                    app.show_page("home")
+                    app.root.update()
+                    app.show_page("engines")
+                    app.root.update()
+                    st = app.get_local_download_state()
+                    self.assertTrue(st["active"])
+                    self.assertEqual(st["percent"], 42.0)
+                    self.assertTrue(any(ev.get("status_text") == "42 %" for ev in received))
+                    app.unsubscribe_local_download(cb)
+                finally:
+                    app.quit_app(force=True)
+
+    def test_offline_ai_no_think_reformulate_reasoning_sse_and_bypass_surgical_patch(self) -> None:
+        import tempfile
+        from unittest.mock import patch
+
+        from tuxthographe.config import AppConfig, ModeConfig
+        from tuxthographe.core.http_transport import SSEEvent
+        from tuxthographe.core.local_runtime import LocalLLMEngine
+        from tuxthographe.core.routing import AttemptMetric, HybridRouter
+        from tuxthographe.engines.openai_compat import _is_openai_activity_event
+        from tuxthographe.llm_common import CorrectionResult
+        from tuxthographe.llm_factory import LLMEngineRegistry
+
+        # 1. LocalLLMEngine envoie enable_thinking=False en fast ET reformulate
+        captured_extra: list[tuple[str, object]] = []
+
+        class _FakeRuntime:
+            _used_cpu_fallback = False
+
+            def ensure_started(self, *args, **kwargs):
+                return ("http://127.0.0.1:12345/v1", "tok")
+
+            def mark_request_end(self):
+                return
+
+            def stop(self):
+                return
+
+        def _fake_single_attempt(self_eng, text, mode_cfg, sys_p, **kw):
+            captured_extra.append((mode_cfg.name, kw.get("extra_body")))
+            return (
+                CorrectionResult(text="OK", model="qwen-test", latency_ms=5, provider="openai_compatible"),
+                AttemptMetric(provider="openai_compatible", model="qwen-test", outcome="success"),
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            b = Path(td) / "llama-server"
+            b.write_bytes(b"bin")
+            m = Path(td) / "model.gguf"
+            m.write_bytes(b"gguf")
+            llm_eng = LocalLLMEngine(
+                runtime=_FakeRuntime(),
+                server_binary=b,
+                model_path=m,
+                model_id="qwen3.5-test",
+                supports_no_think=True,
+            )
+            with patch("tuxthographe.engines.openai_compat.OpenAICompatibleEngine.process_single_attempt", _fake_single_attempt):
+                llm_eng.process_text("bonjour", ModeConfig(name="fast", label="Rapide", hotkey="Ctrl+Shift+Space", model="qwen3.5-test"), "sys")
+                llm_eng.process_text("bonjour", ModeConfig(name="reformulate", label="Reformuler", hotkey="Ctrl+Alt+Space", model="qwen3.5-test"), "sys")
+            llm_eng.stop()
+
+        self.assertEqual(
+            captured_extra,
+            [
+                ("fast", {"chat_template_kwargs": {"enable_thinking": False}}),
+                ("reformulate", {"chat_template_kwargs": {"enable_thinking": False}}),
+            ],
+        )
+
+        # 2. _is_openai_activity_event détecte reasoning_content et reasoning
+        ev_reason = SSEEvent(data='{"choices":[{"delta":{"reasoning_content":"hmm"}}]}')
+        ev_reason_alt = SSEEvent(data='{"choices":[{"delta":{"reasoning":"plan"}}]}')
+        ev_empty = SSEEvent(data='{"choices":[{"delta":{}}]}')
+        self.assertTrue(_is_openai_activity_event(ev_reason))
+        self.assertTrue(_is_openai_activity_event(ev_reason_alt))
+        self.assertFalse(_is_openai_activity_event(ev_empty))
+
+        # 3. HybridRouter contourne la Voie A Patch JSON sur local_llm (direct ET repli Cloud -> local)
+        prompts_seen: list[str] = []
+
+        class _FakeLocalLLM:
+            provider_id = "local_llm"
+            engine_kind = "local_llm"
+
+            def is_available(self):
+                return True
+
+            def process_text(self, text, mode_cfg, sys_p, timeout_s=None, **kw):
+                prompts_seen.append(sys_p)
+                return CorrectionResult(text="Local OK", model="local-test", latency_ms=10, provider="local_llm", engine_kind="local_llm")
+
+        class _FailingCloud:
+            def set_api_key(self, api_key):
+                return
+
+            def get_attempt_models(self, primary_model, mode_name):
+                return ([primary_model], "")
+
+            def process_single_attempt(self, *args, **kwargs):
+                raise RuntimeError("503 Service Unavailable")
+
+        reg = LLMEngineRegistry(AppConfig(), gemini_engine=_FailingCloud())  # type: ignore[arg-type]
+        long_txt = "Voici un texte suffisamment long pour dépasser deux cents caractères. " * 5
+
+        for policy, extra_kw in [
+            ("private_strict", {}),
+            ("local_first", {}),
+            ("auto", {"exe_name": "keepassxc.exe"}),
+        ]:
+            prompts_seen.clear()
+            cfg = AppConfig(
+                routing_policy=policy,
+                surgical_patch_enabled=True,
+                surgical_patch_min_chars=200,
+                privacy_blacklist_apps=["keepassxc.exe"],
+            )
+            router = HybridRouter(registry=reg, local_engines={"local_llm": _FakeLocalLLM()})
+            res = router.process_text(long_txt, cfg.fast_mode, "PROMPT_TEXTE_COMPLET", cfg, **extra_kw)
+            self.assertEqual(res.provider, "local_llm")
+            self.assertEqual(prompts_seen, ["PROMPT_TEXTE_COMPLET"])
+            self.assertFalse(any(a.get("error_code") == "SURGICAL_FALLBACK" for a in res.attempts))
+
+        # Hors-ligne
+        prompts_seen.clear()
+        cfg_off = AppConfig(routing_policy="auto", surgical_patch_enabled=True, surgical_patch_min_chars=200)
+        router_off = HybridRouter(registry=reg, local_engines={"local_llm": _FakeLocalLLM()}, network_probe=lambda: False)
+        res_off = router_off.process_text(long_txt, cfg_off.fast_mode, "PROMPT_TEXTE_COMPLET", cfg_off)
+        self.assertEqual(res_off.provider, "local_llm")
+        self.assertEqual(prompts_seen, ["PROMPT_TEXTE_COMPLET"])
+        self.assertFalse(any(a.get("error_code") == "SURGICAL_FALLBACK" for a in res_off.attempts))
+
+        # Repli Cloud -> local_llm (reçoit PROMPT_TEXTE_COMPLET et non le prompt JSON)
+        prompts_seen.clear()
+        cfg_fb = AppConfig(
+            routing_policy="auto",
+            surgical_patch_enabled=True,
+            surgical_patch_min_chars=200,
+            api_key="AIzaFakeKey1234567890",
+            provider_api_keys={"gemini": "AIzaFakeKey1234567890"},
+        )
+        router_fb = HybridRouter(registry=reg, local_engines={"local_llm": _FakeLocalLLM()})
+        res_fb = router_fb.process_text(long_txt, cfg_fb.fast_mode, "PROMPT_TEXTE_COMPLET", cfg_fb)
+        self.assertEqual(res_fb.provider, "local_llm")
+        self.assertEqual(prompts_seen, ["PROMPT_TEXTE_COMPLET"])
+        self.assertFalse(any(a.get("error_code") == "SURGICAL_FALLBACK" for a in res_fb.attempts))
 
 
 if __name__ == "__main__":

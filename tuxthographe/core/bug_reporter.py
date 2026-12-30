@@ -32,10 +32,11 @@ ALLOWED_SEVERITIES: tuple[str, ...] = ("bloquant", "genant", "mineur")
 ALLOWED_AREAS: tuple[str, ...] = ("ime", "llm-routing", "ui", "updater", "uia-win32", "wayland")
 
 REPORTS_WORKER_ENV_VAR = "TUXTHOGRAPHE_REPORTS_URL"
+DEFAULT_REPORTS_WORKER_URL = "https://tuxthographe-reports.alaaryo.workers.dev/report"
 DEFAULT_GITHUB_ISSUES_URL = "https://github.com/AlaarYo/Tuxthographe/issues/new"
 
 _ALLOWED_FOCUS_KEYS = ("depth", "control_type", "class_name", "aria_role")
-_WIN_USER_PATH_RE = re.compile(r"(?i)[A-Z]:\\Users\\[^\\/\s:\"']+")
+_WIN_USER_PATH_RE = re.compile(r"(?i)[A-Z]:\\{1,2}Users\\{1,2}[^\\/\s:\"']+")
 _WIN_USER_SLASH_RE = re.compile(r"(?i)[A-Z]:/Users/[^/\s:\"']+")
 _POSIX_HOME_RE = re.compile(r"/home/[^/\s:\"']+")
 _MAC_HOME_RE = re.compile(r"/Users/[^/\s:\"']+")
@@ -116,7 +117,16 @@ def _read_safe_log_tail(max_lines: int = MAX_LOG_TAIL_LINES, extra_secrets: Iter
         log_path = get_log_path()
         if not log_path.exists():
             return []
-        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+        max_bytes = 65536
+        size = log_path.stat().st_size
+        with log_path.open("rb") as fh:
+            if size > max_bytes:
+                fh.seek(size - max_bytes)
+            raw = fh.read()
+        text = raw.decode("utf-8", errors="replace")
+        lines = text.splitlines()
+        if size > max_bytes and lines:
+            lines = lines[1:]
         secrets_tuple = tuple(s for s in extra_secrets if s and len(s.strip()) >= 8)
         return [sanitize_crash_text(line, secrets_tuple)[:400] for line in lines[-max_lines:]]
     except Exception:
@@ -190,6 +200,24 @@ def enforce_payload_size_limit(payload: dict[str, Any], max_bytes: int = MAX_REP
     if _json_byte_len(data) > max_bytes and len(summary) > 120:
         data["summary"] = summary[:120] + "...[tronqué]"
 
+    # 5. Réduire routing.attempts si toujours au-dessus de la limite
+    routing = data.get("routing")
+    if isinstance(routing, dict):
+        attempts = list(routing.get("attempts") or [])
+        while attempts and _json_byte_len(data) > max_bytes:
+            cut = max(1, len(attempts) // 2)
+            attempts = attempts[: max(0, len(attempts) - cut)] if cut < len(attempts) else []
+            routing["attempts"] = attempts
+
+    # 6. Réduire incident.focus_chain si toujours au-dessus de la limite
+    incident = data.get("incident")
+    if isinstance(incident, dict):
+        chain = list(incident.get("focus_chain") or [])
+        while chain and _json_byte_len(data) > max_bytes:
+            cut = max(1, len(chain) // 2)
+            chain = chain[: max(0, len(chain) - cut)] if cut < len(chain) else []
+            incident["focus_chain"] = chain
+
     return data
 
 
@@ -202,8 +230,13 @@ def _normalize_severity(raw: str) -> str:
 
 
 def _offline_tier_from_snapshot(config: Optional[AppConfig], local_ai: Optional[dict[str, Any]]) -> int:
-    if local_ai and local_ai.get("active_tier") in ("puissant", "equilibre", "classique"):
-        return {"classique": 0, "equilibre": 1, "puissant": 2}[str(local_ai["active_tier"])]
+    if local_ai:
+        tier_raw = local_ai.get("active_tier")
+        if tier_raw not in ("puissant", "equilibre", "classique"):
+            hw = local_ai.get("hardware") if isinstance(local_ai.get("hardware"), dict) else {}
+            tier_raw = hw.get("effective_tier") or hw.get("recommended_tier")
+        if tier_raw in ("puissant", "equilibre", "classique"):
+            return {"classique": 0, "equilibre": 1, "puissant": 2}[str(tier_raw)]
     override = str(getattr(config, "local_tier_override", "auto") or "auto").lower() if config else "auto"
     if override == "classique":
         return 0
@@ -297,7 +330,7 @@ def build_v2_report_payload(
     )
 
     focus_details = trace.get("focus_details") if isinstance(trace.get("focus_details"), dict) else {}
-    raw_chain = focus_details.get("focus_chain") or trace.get("focus_chain") or []
+    raw_chain = focus_details.get("chain") or focus_details.get("focus_chain") or trace.get("focus_chain") or []
 
     final_model = str(trace.get("actual_model") or trace.get("requested_model") or "")
     attempts_clean = _sanitize_attempts(trace.get("attempts"), secrets_tuple)
@@ -445,8 +478,9 @@ def format_offline_markdown(payload: dict[str, Any]) -> str:
     code = payload.get("error_code") or ""
     title_prefix = f"[{code}] " if code else ""
     summary = str(payload.get("summary") or "Rapport utilisateur")
+    first_line = (summary.splitlines() or ["Rapport utilisateur"])[0][:80]
     body_lines = [
-        f"## Rapport Tuxthographe — {title_prefix}{summary.splitlines()[0][:80]}",
+        f"## Rapport Tuxthographe — {title_prefix}{first_line}",
         "",
         f"- **ID :** `{payload.get('report_id', '')}`",
         f"- **Version :** `{payload.get('app_version', '')}`",
@@ -471,7 +505,7 @@ def export_v2_report_files(payload: dict[str, Any], target_dir: Path) -> tuple[P
     """Écrit de manière atomique le rapport v2 en `.md` et `.json`."""
     out_dir = Path(target_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    rid = re.sub(r"[^a-zA-Z0-9_-]+", "", str(payload.get("report_id") or uuid.uuid4().hex[:10]))[:16]
+    rid = re.sub(r"[^a-zA-Z0-9_-]+", "", str(payload.get("report_id") or ""))[:16] or uuid.uuid4().hex[:10]
     md_path = out_dir / f"tuxthographe_report_{rid}.md"
     json_path = out_dir / f"tuxthographe_report_{rid}.json"
 
@@ -487,13 +521,15 @@ def export_v2_report_files(payload: dict[str, Any], target_dir: Path) -> tuple[P
 
 
 def resolve_worker_url(config: Optional[AppConfig] = None) -> str:
-    """Résout l'URL du relais Cloudflare Worker (`env` > `config`)."""
+    """Résout l'URL du relais Cloudflare Worker (`env` > `config` > `DEFAULT_REPORTS_WORKER_URL`)."""
     env_url = (os.environ.get(REPORTS_WORKER_ENV_VAR) or "").strip()
     if env_url:
         return env_url
     if config is not None:
-        return str(getattr(config, "bug_report_worker_url", "") or "").strip()
-    return ""
+        cfg_url = str(getattr(config, "bug_report_worker_url", "") or "").strip()
+        if cfg_url:
+            return cfg_url
+    return DEFAULT_REPORTS_WORKER_URL.strip()
 
 
 @dataclass(frozen=True)
@@ -581,7 +617,7 @@ class BugReportClient:
                 ok=False,
                 report_id=report_id,
                 offline_fallback=True,
-                message="Le relais d'envoi automatique n'est pas encore configuré. Vous pouvez copier le rapport ou l'exporter en fichier.",
+                message="Le relais d'envoi automatique n'est pas encore configuré. Tu peux copier le rapport ou l'exporter en fichier.",
                 fallback_markdown=fallback_md,
             )
 
@@ -601,7 +637,7 @@ class BugReportClient:
                 ok=False,
                 report_id=report_id,
                 offline_fallback=True,
-                message="Impossible d'envoyer le rapport pour le moment (hors-ligne ou serveur inaccessible). Copiez le rapport ou exportez-le.",
+                message="Impossible d'envoyer le rapport pour le moment (hors-ligne ou serveur inaccessible). Copie le rapport ou exporte-le.",
                 fallback_markdown=fallback_md,
             )
 
@@ -620,7 +656,7 @@ class BugReportClient:
                 issue_number=issue_num,
                 report_id=report_id,
                 offline_fallback=False,
-                message=f"Merci ! Votre rapport a bien été transmis{suffix}.",
+                message=f"Merci ! Ton rapport a bien été transmis{suffix}.",
                 fallback_markdown=fallback_md,
             )
 
@@ -629,6 +665,6 @@ class BugReportClient:
             status_code=resp.status_code,
             report_id=report_id,
             offline_fallback=True,
-            message=f"Le serveur n'a pas pu enregistrer le rapport (code {resp.status_code}). Copiez le rapport ou exportez-le.",
+            message=f"Le serveur n'a pas pu enregistrer le rapport (code {resp.status_code}). Copie le rapport ou exporte-le.",
             fallback_markdown=fallback_md,
         )

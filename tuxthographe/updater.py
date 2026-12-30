@@ -6,6 +6,7 @@ import functools
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -38,6 +39,8 @@ _SEMVER_RE = re.compile(
     r"(?:\+(?P<build>[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$"
 )
 _SHA256_LINE_RE = re.compile(r"^\s*([0-9a-fA-F]{64})\s+\*?(.+?)\s*$")
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_CACHE_WRITE_LOCK = threading.Lock()
 
 
 # ─── Parseur SemVer 2.0.0 strict ─────────────────────────────────────────────
@@ -259,15 +262,16 @@ def _read_cache_file(path: Path) -> dict[str, Any]:
 
 def _write_cache_file(path: Path, payload: dict[str, Any]) -> None:
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-        if sys.platform != "win32":
-            try:
-                os.chmod(tmp, 0o600)
-            except OSError:
-                pass
-        tmp.replace(path)
+        with _CACHE_WRITE_LOCK:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            if sys.platform != "win32":
+                try:
+                    os.chmod(tmp, 0o600)
+                except OSError:
+                    pass
+            tmp.replace(path)
     except OSError:
         pass
 
@@ -376,9 +380,15 @@ class GitHubUpdateChecker:
         """Vérifie la dernière release GitHub. Ne lève jamais d'exception."""
         now = float(now_ts if now_ts is not None else time.time())
         cache = _read_cache_file(self.cache_path)
-        cached_release = cache.get("release") if isinstance(cache.get("release"), dict) else None
-        last_checked = float(cache.get("last_checked_ts") or 0.0)
-        cached_etag = str(cache.get("etag") or "").strip()
+        cache_matches = (
+            cache.get("repo") == self.repo
+            and bool(cache.get("allow_prerelease", False)) == bool(allow_prerelease)
+        )
+        cached_release = (
+            cache.get("release") if (cache_matches and isinstance(cache.get("release"), dict)) else None
+        )
+        last_checked = float(cache.get("last_checked_ts") or 0.0) if cache_matches else 0.0
+        cached_etag = str(cache.get("etag") or "").strip() if cache_matches else ""
 
         # 1. Cache frais (< interval_hours, ou garde anti-rafale min_recheck_seconds si 0)
         effective_cooldown_s = (
@@ -437,6 +447,8 @@ class GitHubUpdateChecker:
             )
 
         if resp.status_code == 304 and cached_release:
+            cache["repo"] = self.repo
+            cache["allow_prerelease"] = bool(allow_prerelease)
             cache["last_checked_ts"] = now
             _write_cache_file(self.cache_path, cache)
             return self._build_result_from_release(
@@ -490,6 +502,8 @@ class GitHubUpdateChecker:
         _write_cache_file(
             self.cache_path,
             {
+                "repo": self.repo,
+                "allow_prerelease": bool(allow_prerelease),
                 "last_checked_ts": now,
                 "etag": new_etag,
                 "release": release_obj,
@@ -570,21 +584,30 @@ class GitHubUpdateChecker:
         if result.asset is None:
             raise ModelDownloadError("Aucun installateur compatible n'a été trouvé pour cette mise à jour.")
         asset = result.asset
+        safe_name = Path(asset.name).name
+        if (
+            not safe_name
+            or safe_name in (".", "..")
+            or safe_name != asset.name
+            or "/" in asset.name
+            or "\\" in asset.name
+        ):
+            raise ModelDownloadError("Nom de fichier de mise à jour invalide.")
         sha = (expected_sha256 or asset.sha256 or "").strip().lower()
         if not sha and result.checksums_url:
-            sha = self._fetch_checksum_for_asset(result.checksums_url, asset.name)
-        if require_sha256 and len(sha) != 64:
-            raise ChecksumMismatchError(expected="sha256_manquant", actual="")
+            sha = self._fetch_checksum_for_asset(result.checksums_url, safe_name)
+        if require_sha256 and not _SHA256_HEX_RE.fullmatch(sha):
+            raise ChecksumMismatchError(expected="sha256_invalide_ou_manquant", actual="")
 
         downloader = ModelDownloader(
             network_probe=self._network_probe,
             transport=self._transport,
         )
-        dest_path = Path(dest_dir) / asset.name
+        dest_path = Path(dest_dir) / safe_name
         return downloader.download(
             asset.download_url,
             dest_path,
-            item_id=asset.name,
+            item_id=safe_name,
             expected_size_bytes=asset.size_bytes,
             expected_sha256=sha,
             allow_metered=allow_metered,
@@ -644,9 +667,11 @@ def read_version_from_dir(source_dir: Path) -> Optional[str]:
 def get_install_status(metadata_path: Optional[Path] = None) -> dict[str, Any]:
     """Retourne l'état courant de l'installation et si une mise à jour locale est disponible."""
     meta = load_install_metadata(metadata_path)
-    current_root = Path(__file__).resolve().parent.parent
+    frozen = bool(getattr(sys, "frozen", False))
+    current_root = Path(sys.executable).resolve().parent if frozen else Path(__file__).resolve().parent.parent
     install_dir_raw = str(meta.get("install_dir") or "").strip()
     source_dir_raw = str(meta.get("source_dir") or "").strip()
+    mode = str(meta.get("mode") or "")
 
     is_installed = False
     if install_dir_raw:
@@ -655,6 +680,10 @@ def get_install_status(metadata_path: Optional[Path] = None) -> dict[str, Any]:
             is_installed = current_root == install_root or install_root in current_root.parents
         except OSError:
             is_installed = False
+    elif frozen:
+        is_installed = True
+        install_dir_raw = str(current_root)
+        mode = "windows_frozen" if sys.platform == "win32" else ("linux_frozen" if sys.platform.startswith("linux") else "frozen")
 
     source_version: Optional[str] = None
     if source_dir_raw:
@@ -670,9 +699,55 @@ def get_install_status(metadata_path: Optional[Path] = None) -> dict[str, Any]:
         "source_dir": source_dir_raw,
         "source_version": source_version or "",
         "installed_at": str(meta.get("installed_at") or ""),
-        "mode": str(meta.get("mode") or ""),
+        "mode": mode,
+        "frozen": frozen,
         "update_available": update_available,
     }
+
+
+def download_and_launch_github_update(
+    update_info: UpdateCheckResult,
+    *,
+    dest_dir: Optional[Path] = None,
+    allow_metered: bool = False,
+    network_probe: Optional[NetworkProbe] = None,
+    transport: Optional[httpx.BaseTransport] = None,
+    on_progress: Optional[Callable[[DownloadProgress], None]] = None,
+    handle: Optional[DownloadHandle] = None,
+    launch: bool = True,
+) -> tuple[bool, str, Optional[Path]]:
+    """Télécharge une mise à jour GitHub vérifiée SHA-256 et lance l'installateur `.exe` sous Windows."""
+    import tempfile
+
+    target_dir = Path(dest_dir) if dest_dir is not None else (Path(tempfile.gettempdir()) / "Tuxthographe-updates")
+    checker = GitHubUpdateChecker(
+        transport=transport,
+        network_probe=network_probe,
+    )
+    try:
+        downloaded = checker.download_verified_update(
+            update_info,
+            target_dir,
+            allow_metered=allow_metered,
+            require_sha256=True,
+            on_progress=on_progress,
+            handle=handle,
+        )
+    except ChecksumMismatchError:
+        return (False, "Vérification SHA-256 échouée : fichier rejeté par sécurité.", None)
+    except ModelDownloadError as exc:
+        return (False, str(exc), None)
+    except Exception as exc:
+        return (False, f"Téléchargement impossible : {str(exc)[:120]}", None)
+
+    if launch and sys.platform == "win32" and downloaded.suffix.lower() == ".exe":
+        try:
+            subprocess.Popen([str(downloaded)], close_fds=True)
+            return (True, f"Installateur vérifié et lancé ({downloaded.name}).", downloaded)
+        except Exception as exc:
+            return (False, f"Fichier téléchargé mais impossible de le lancer : {str(exc)[:120]}", downloaded)
+
+    return (True, f"Mise à jour vérifiée et enregistrée : {downloaded}", downloaded)
 
 
 def _find_linux_terminal() -> Optional[list[str]]:
@@ -751,7 +826,7 @@ def launch_updater(source_dir: Optional[Path] = None) -> tuple[bool, str]:
         term = _find_linux_terminal()
         try:
             if term is not None:
-                shell_cmd = " ".join(f'"{c}"' for c in cmd)
+                shell_cmd = " ".join(shlex.quote(c) for c in cmd)
                 if term[0] in ("gnome-terminal", "wezterm"):
                     subprocess.Popen([*term, *cmd])
                 else:

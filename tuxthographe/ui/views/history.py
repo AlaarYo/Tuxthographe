@@ -9,7 +9,7 @@ from typing import Any, Optional
 import customtkinter as ctk
 
 from tuxthographe.theme import ThemePalette
-from tuxthographe.ui.helpers import UI_FONT, render_diff_into_textbox
+from tuxthographe.ui.helpers import UI_FONT, render_diff_into_textbox, segmented_button_colors
 
 
 class HistoryView(ctk.CTkFrame):
@@ -28,7 +28,7 @@ class HistoryView(ctk.CTkFrame):
         top = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -50,10 +50,7 @@ class HistoryView(ctk.CTkFrame):
         self._filter_seg = ctk.CTkSegmentedButton(
             row,
             values=["Tout", "Corrections", "Reformulations"],
-            selected_color=p.accent,
-            selected_hover_color=p.accent_hover,
-            unselected_color=p.btn_secondary_bg,
-            text_color=p.text_on_accent,
+            **segmented_button_colors(p),
             command=self._on_filter_change,
         )
         self._filter_seg.set("Tout")
@@ -118,7 +115,7 @@ class HistoryView(ctk.CTkFrame):
             card = ctk.CTkFrame(
                 self._list_scroll,
                 fg_color=p.surface,
-                corner_radius=10,
+                corner_radius=4,
                 border_width=p.border_width,
                 border_color=p.border,
             )
@@ -205,6 +202,6 @@ class HistoryView(ctk.CTkFrame):
         ok = self.app.config.add_style_footprint_example(entry, profile_id=prof)
         if ok:
             self.app.save_and_apply_immediate()
-            self.app.notify("Exemple ajouté à votre empreinte de style.", "success")
+            self.app.notify("Exemple ajouté à ton empreinte de style.", "success")
         else:
             self.app.notify("Limite atteinte ou exemple déjà présent.", "warning")

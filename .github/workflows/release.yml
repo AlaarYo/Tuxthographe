@@ -1,0 +1,288 @@
+name: Tuxthographe Multi-OS Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      prerelease:
+        description: "Marquer la release comme Pre-release (Bêta proches)"
+        required: false
+        type: boolean
+        default: false
+      tag_name:
+        description: "Tag cible (ex. v0.5.0) si lancement manuel"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  package-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install runtime and build dependencies
+        run: |
+          python -m pip install --disable-pip-version-check -r requirements.txt
+          python -m pip install --disable-pip-version-check -r requirements-build.txt
+
+      - name: Run Python unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: CLI smoke check
+        run: |
+          python main.py --version
+          python main.py --diagnose
+
+      - name: Read Desktop version
+        id: ver
+        shell: pwsh
+        run: |
+          $txt = Get-Content tuxthographe\__init__.py -Raw -Encoding UTF8
+          if ($txt -match '__version__\s*=\s*["'']([^"'']+)["'']') {
+            "version=$($Matches[1].Trim())" >> $env:GITHUB_OUTPUT
+          } else {
+            throw "Version introuvable"
+          }
+
+      - name: Build Windows portable ZIP & Inno Setup EXE
+        shell: pwsh
+        run: |
+          .\packaging\windows\build_windows_release.ps1 -Version "${{ steps.ver.outputs.version }}"
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            release-dist/Tuxthographe-*.exe
+            release-dist/Tuxthographe-*-windows-portable.zip
+          if-no-files-found: error
+
+  package-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install runtime dependencies
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+
+      - name: Run Python unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: CLI smoke check
+        run: |
+          python main.py --version
+          python main.py --diagnose
+
+      - name: Read Desktop version
+        id: ver
+        run: |
+          VER=$(python -c "from tuxthographe import __version__; print(__version__)")
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Build Linux/NixOS portable archive
+        run: |
+          chmod +x packaging/linux/build_linux_portable.sh installers/nixos/*.sh
+          ./packaging/linux/build_linux_portable.sh "${{ steps.ver.outputs.version }}" release-dist
+
+      - name: Smoke test extracted Linux archive
+        run: |
+          mkdir -p /tmp/tux-linux-smoke
+          tar -xzf "release-dist/Tuxthographe-${{ steps.ver.outputs.version }}-linux-portable.tar.gz" -C /tmp/tux-linux-smoke
+          PKG="/tmp/tux-linux-smoke/Tuxthographe-${{ steps.ver.outputs.version }}-linux-portable"
+          python3 "$PKG/main.py" --version
+          python3 "$PKG/main.py" --diagnose > /dev/null
+
+      - name: Upload Linux artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release-dist/Tuxthographe-*-linux-portable.tar.gz
+          if-no-files-found: error
+
+  package-android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Temurin JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
+      - name: Restore optional release keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          B64="${KEYSTORE_BASE64:-$KEYSTORE_B64}"
+          if [ -n "$B64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$B64" | base64 --decode > "$RUNNER_TEMP/tux-release.jks"
+            if [ -s "$RUNNER_TEMP/tux-release.jks" ]; then
+              echo "TUX_KEYSTORE_PATH=$RUNNER_TEMP/tux-release.jks" >> "$GITHUB_ENV"
+              echo "HAS_RELEASE_KEYSTORE=true" >> "$GITHUB_ENV"
+            else
+              echo "HAS_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
+            fi
+          else
+            echo "HAS_RELEASE_KEYSTORE=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Read Android version properties
+        id: appver
+        run: |
+          VER_CODE=$(grep '^VERSION_CODE=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          VER_NAME=$(grep '^VERSION_NAME=' version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          echo "version_code=${VER_CODE:-1}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${VER_NAME:-0.5.0}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests & build APKs
+        env:
+          TUX_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TUX_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TUX_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VER_NAME: ${{ steps.appver.outputs.version_name }}
+        run: |
+          ./gradlew testStandardDebugUnitTest testBulleDebugUnitTest --no-daemon
+          mkdir -p ../release-dist
+          if [ "${HAS_RELEASE_KEYSTORE:-false}" = "true" ]; then
+            ./gradlew assembleStandardRelease assembleBulleRelease --no-daemon
+            cp app/build/outputs/apk/standard/release/app-standard-release.apk "../release-dist/Tuxthographe-${VER_NAME}-standard.apk"
+            cp app/build/outputs/apk/bulle/release/app-bulle-release.apk "../release-dist/Tuxthographe-${VER_NAME}-bulle.apk"
+          else
+            echo "::warning::Secrets keystore absents — fallback sur build debug (signature éphémère)."
+            ./gradlew assembleStandardDebug assembleBulleDebug --no-daemon
+            cp app/build/outputs/apk/standard/debug/app-standard-debug.apk "../release-dist/Tuxthographe-${VER_NAME}-standard.apk"
+            cp app/build/outputs/apk/bulle/debug/app-bulle-debug.apk "../release-dist/Tuxthographe-${VER_NAME}-bulle.apk"
+          fi
+          if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/build-tools" ]; then
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1 || true)
+            if [ -n "$APKSIGNER" ]; then
+              "$APKSIGNER" verify "../release-dist/Tuxthographe-${VER_NAME}-standard.apk"
+              "$APKSIGNER" verify "../release-dist/Tuxthographe-${VER_NAME}-bulle.apk"
+            fi
+          fi
+          for STD_MANIFEST in \
+            app/build/intermediates/merged_manifest/standardRelease/processStandardReleaseMainManifest/AndroidManifest.xml \
+            app/build/intermediates/merged_manifest/standardDebug/processStandardDebugMainManifest/AndroidManifest.xml; do
+            if [ -f "$STD_MANIFEST" ] && grep -q "BIND_ACCESSIBILITY_SERVICE" "$STD_MANIFEST"; then
+              echo "::error::L'édition standard ne doit PAS déclarer BIND_ACCESSIBILITY_SERVICE ($STD_MANIFEST)."
+              exit 1
+            fi
+          done
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: release-dist/Tuxthographe-*.apk
+          if-no-files-found: error
+
+  publish-release:
+    needs: [package-windows, package-linux, package-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: final-release
+          merge-multiple: true
+
+      - name: Compute unified SHA256SUMS.txt & release metadata
+        id: meta
+        run: |
+          VER_CODE=$(grep '^VERSION_CODE=' android/version.properties | cut -d'=' -f2 | tr -d '[:space:]')
+          VER_NAME=$(python3 -c "import re; print(re.search(r'__version__\s*=\s*[\"\x27]([^\"\x27]+)', open('tuxthographe/__init__.py', encoding='utf-8').read()).group(1))")
+          TAG="${{ github.event.inputs.tag_name }}"
+          if [ -z "$TAG" ]; then
+            if [[ "${{ github.ref }}" == refs/tags/* ]]; then
+              TAG="${{ github.ref_name }}"
+            else
+              TAG="v${VER_NAME}"
+            fi
+          fi
+          IS_PRE="false"
+          if [ "${{ github.event.inputs.prerelease }}" = "true" ] || [[ "$TAG" == *-* ]]; then
+            IS_PRE="true"
+          fi
+          (cd final-release && sha256sum Tuxthographe-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VER_NAME" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VER_CODE:-15}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$IS_PRE" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "Tuxthographe v${{ steps.meta.outputs.version }}"
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          body: |
+            ## Tuxthographe v${{ steps.meta.outputs.version }} — Libre, privé et hors-ligne
+
+            L'alternative open source (MIT) à Grammarly et Antidote pour **Windows 11**, **Linux / NixOS** et **Android** — sans abonnement, sans jargon et avec respect de ton style naturel.
+
+            ### Téléchargements légers (< 35 Mo, sans gros modèle embarqué)
+
+            | Plateforme | Fichier recommandé | Notes |
+            | :--- | :--- | :--- |
+            | **Windows 11** | `Tuxthographe-Setup-${{ steps.meta.outputs.version }}.exe` | Installateur **sans droits admin** (mise à jour en place, clés conservées) |
+            | **Windows portable** | `Tuxthographe-${{ steps.meta.outputs.version }}-windows-portable.zip` | Sans installation (clé USB / dossier libre) |
+            | **Linux / NixOS** | `Tuxthographe-${{ steps.meta.outputs.version }}-linux-portable.tar.gz` | Archive portable sans root (ou via `flake.nix`) |
+            | **Android (standard)** | `Tuxthographe-${{ steps.meta.outputs.version }}-standard.apk` | Sans permission d'accessibilité |
+            | **Android (bulle USB)** | `Tuxthographe-${{ steps.meta.outputs.version }}-bulle.apk` | Avec bulle flottante (`adb install`) |
+            | **Intégrité** | `SHA256SUMS.txt` | Empreintes SHA-256 de vérification |
+
+            ### Points forts de cette version
+
+            - **Mode Simple & tutoriel en 4 étapes** (Desktop + Android) avec accessibilité WCAG AA/AAA et thèmes Clair / Sombre / Contraste élevé.
+            - **Style naturel & anti-tics IA** : correction chirurgicale par patch minimal, post-nettoyage typographique et empreinte de style.
+            - **Hors-ligne & IA locale 1-clic** : Grammalecte FR 2.3.0 (sans IA) + SLM/LLM Q4 isolés (`llama-server` PC / `LiteRT-LM` `:llm` Android).
+            - **Ultra-rapide & privé** : streaming HTTP/2 SSE (`TTFT 4 s`), pool multi-clés, liste noire Confidentialité (0 octet réseau) et transfert QR chiffré AES-256-GCM.
+            - **Android refondu** : anti-crash au redémarrage + 3 modes dont clavier complet AZERTY/QWERTY intégré.
+
+            ### Liens utiles
+
+            - [Présentation & aperçu (`README.md`)](https://github.com/AlaarYo/Tuxthographe/blob/main/README.md)
+            - [Guide rapide pour les proches (1 page)](https://github.com/AlaarYo/Tuxthographe/blob/main/docs/GUIDE_PROCHES.md)
+            - [Journal complet des changements (`CHANGELOG.md`)](https://github.com/AlaarYo/Tuxthographe/blob/main/CHANGELOG.md)
+
+            `versionCode: ${{ steps.meta.outputs.version_code }}`
+          files: |
+            final-release/Tuxthographe-*
+            final-release/SHA256SUMS.txt

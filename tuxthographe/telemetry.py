@@ -530,6 +530,16 @@ class TelemetryManager:
             for pid in ("gemini", "claude", "openai_compatible")
         }
 
+        try:
+            from tuxthographe.core.bug_reporter import resolve_worker_url
+
+            bug_report_worker_configured = bool(resolve_worker_url(config))
+        except Exception:
+            bug_report_worker_configured = bool(
+                str(getattr(config, "bug_report_worker_url", "") or "").strip()
+                or os.environ.get("TUXTHOGRAPHE_REPORTS_URL", "").strip()
+            )
+
         cfg_summary = {
             "active_provider": config.active_provider,
             "openai_base_url": config.openai_base_url,
@@ -593,10 +603,7 @@ class TelemetryManager:
             "auto_check_updates": bool(getattr(config, "auto_check_updates", True)),
             "update_check_interval_hours": int(getattr(config, "update_check_interval_hours", 0)),
             "include_prerelease_updates": bool(getattr(config, "include_prerelease_updates", False)),
-            "bug_report_worker_configured": bool(
-                str(getattr(config, "bug_report_worker_url", "") or "").strip()
-                or os.environ.get("TUXTHOGRAPHE_REPORTS_URL", "").strip()
-            ),
+            "bug_report_worker_configured": bug_report_worker_configured,
             "stored_api_keys_present": stored_keys,
             "stored_key_counts": stored_key_counts,
             "env_api_keys_present": env_keys,
@@ -949,7 +956,8 @@ class TelemetryManager:
     def generate_json_bundle(self, env_snapshot: dict[str, Any]) -> dict[str, Any]:
         """Génère le bundle JSON structuré complet et sanitisé."""
         with self._lock:
-            traces = [t.to_dict(include_texts=True) for t in self._traces]
+            raw_traces = list(self._traces)
+            traces = [t.to_dict(include_texts=True) for t in raw_traces]
             feedbacks = [f.to_dict() for f in self._feedbacks]
         secrets = self._get_extra_secrets()
         return sanitize_secrets(
@@ -957,7 +965,7 @@ class TelemetryManager:
                 "schema_version": "1.0",
                 "environment": env_snapshot,
                 "stats": self.get_summary_stats(),
-                "app_summary": self._build_app_matrix(list(self._traces)),
+                "app_summary": self._build_app_matrix(raw_traces),
                 "feedbacks": feedbacks,
                 "traces": traces,
                 "log_tail": self._read_log_tail(120),

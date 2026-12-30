@@ -109,7 +109,7 @@ class TestConfigV04AndPortability(unittest.TestCase):
     def test_accessibility_defaults_clamping_and_roundtrip(self) -> None:
         cfg = AppConfig()
         self.assertFalse(cfg.test_mode)
-        self.assertEqual(cfg.theme_mode, "system")
+        self.assertEqual(cfg.theme_mode, "light")
         self.assertEqual(cfg.ui_scale, 1.0)
         self.assertEqual(cfg.toast_duration_scale, 1.0)
         self.assertFalse(cfg.sound_feedback)
@@ -123,7 +123,7 @@ class TestConfigV04AndPortability(unittest.TestCase):
                 "toast_duration_scale": 0.1,
             }
         )
-        self.assertEqual(clamped.theme_mode, "system")
+        self.assertEqual(clamped.theme_mode, "light")
         self.assertEqual(clamped.ui_scale, 1.5)
         self.assertEqual(clamped.toast_duration_scale, 0.75)
 

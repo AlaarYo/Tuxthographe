@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import queue
 import threading
 import tkinter as tk
 from pathlib import Path
@@ -10,7 +11,7 @@ from typing import Any, Callable, Optional
 import customtkinter as ctk
 
 from tuxthographe import __version__
-from tuxthographe.config import AppConfig, get_reports_dir
+from tuxthographe.config import AppConfig, get_reports_dir, resolve_resource_path
 from tuxthographe.core.ai_help import (
     build_ai_help_context,
     build_ai_help_prompt,
@@ -18,11 +19,15 @@ from tuxthographe.core.ai_help import (
 )
 from tuxthographe.core.bug_reporter import (
     BugReportClient,
+    MAX_REPORT_BYTES,
+    _sanitize_tree,
     build_v2_report_payload,
+    enforce_payload_size_limit,
     export_v2_report_files,
     format_offline_markdown,
     format_readable_preview,
     resolve_worker_url,
+    sanitize_crash_text,
 )
 from tuxthographe.core.error_catalog import ErrorDescriptor, get_error_descriptor
 from tuxthographe.core.qr_transfer import (
@@ -33,7 +38,7 @@ from tuxthographe.core.qr_transfer import (
 )
 from tuxthographe.feedback_ui import _apply_window_icon
 from tuxthographe.theme import DARK_PALETTE, ThemePalette
-from tuxthographe.ui.helpers import MONO_FONT, UI_FONT, safe_open_path
+from tuxthographe.ui.helpers import MONO_FONT, UI_FONT, install_focus_rings, safe_open_path
 from tuxthographe.updater import UpdateCheckResult, ignore_update_version
 
 
@@ -52,6 +57,51 @@ def _center_modal(win: ctk.CTkToplevel, master: tk.Misc, width: int, height: int
     except Exception:
         pass
     win.geometry(f"{width}x{height}")
+
+
+def bring_toplevel_to_front(
+    win: ctk.CTkToplevel,
+    master: Optional[tk.Misc] = None,
+    *,
+    modal: bool = False,
+) -> None:
+    """Maintient une fenêtre fille (modale/tutoriel) au-dessus de la fenêtre parente sous Windows/Linux."""
+    try:
+        if master is not None and master.winfo_exists():
+            win.transient(master)  # type: ignore[arg-type]
+    except Exception:
+        pass
+    try:
+        if master is not None and master.winfo_exists() and master.state() == "withdrawn":
+            return
+    except Exception:
+        pass
+    try:
+        win.attributes("-topmost", True)
+        win.lift()
+        win.focus_force()
+    except Exception:
+        pass
+    if modal:
+        try:
+            win.grab_set()
+        except Exception:
+            pass
+
+    def _release_topmost() -> None:
+        try:
+            if not win.winfo_exists():
+                return
+            win.attributes("-topmost", False)
+            win.lift()
+            win.focus_force()
+        except Exception:
+            pass
+
+    try:
+        win.after(260, _release_topmost)
+    except Exception:
+        pass
 
 
 class ErrorCatalogModal(ctk.CTkToplevel):
@@ -81,16 +131,20 @@ class ErrorCatalogModal(ctk.CTkToplevel):
         self.minsize(460, 300)
         _apply_window_icon(self, ico_path)
         _center_modal(self, master, 520, 360)
+        bring_toplevel_to_front(self, master)
         self.bind("<Escape>", lambda _e: self.destroy())
+        if callable(self._on_open_ai_help):
+            self.bind("<F1>", lambda _e: self._on_open_ai_help(self.descriptor.code))
 
         self._build_ui(detail)
+        install_focus_rings(self, self._palette)
 
     def _build_ui(self, detail: str) -> None:
         p = self._palette
         container = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -134,7 +188,7 @@ class ErrorCatalogModal(ctk.CTkToplevel):
             ).pack(fill="x", padx=18, pady=(0, 8))
 
         if self.descriptor.actions:
-            box = ctk.CTkFrame(container, fg_color=p.surface_alt, corner_radius=8)
+            box = ctk.CTkFrame(container, fg_color=p.surface_alt, corner_radius=4)
             box.pack(fill="x", padx=18, pady=(4, 12))
             ctk.CTkLabel(
                 box,
@@ -241,6 +295,7 @@ class CrashReportModal(ctk.CTkToplevel):
         on_notify: Optional[Callable[[str, str], None]] = None,
         env_snapshot: Optional[dict[str, Any]] = None,
         client_factory: Optional[Callable[[str], BugReportClient]] = None,
+        post_ui: Optional[Callable[[Callable[[], None]], None]] = None,
     ) -> None:
         super().__init__(master)
         self._palette = palette or DARK_PALETTE
@@ -249,7 +304,10 @@ class CrashReportModal(ctk.CTkToplevel):
         self._on_resolved = on_resolved
         self._on_notify = on_notify
         self._client_factory = client_factory
+        self._post_ui = post_ui
         self._env_snapshot = env_snapshot
+        self._local_ui_queue: "queue.Queue[Callable[[], None]]" = queue.Queue()
+        self._local_poll_id: Optional[str] = None
 
         if payload is not None:
             self._payload = dict(payload)
@@ -272,16 +330,18 @@ class CrashReportModal(ctk.CTkToplevel):
         self.minsize(560, 480)
         _apply_window_icon(self, ico_path)
         _center_modal(self, master, 640, 560)
+        bring_toplevel_to_front(self, master)
         self.bind("<Escape>", lambda _e: self.destroy())
 
         self._build_ui()
+        install_focus_rings(self, self._palette)
 
     def _build_ui(self) -> None:
         p = self._palette
         outer = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -304,7 +364,7 @@ class CrashReportModal(ctk.CTkToplevel):
             outer,
             text=(
                 "Ce rapport est strictement anonyme : il ne contient ni prénom, ni texte rédigé, "
-                "ni clé API, ni chemin personnel. Vous pouvez tout relire ci-dessous avant l'envoi."
+                "ni clé API, ni chemin personnel. Tu peux tout relire ci-dessous avant l'envoi."
             ),
             font=(UI_FONT, 12),
             text_color=p.text_secondary,
@@ -392,7 +452,7 @@ class CrashReportModal(ctk.CTkToplevel):
 
         ctk.CTkButton(
             btns,
-            text="Exporter (.md/.json)",
+            text="Enregistrer le fichier",
             height=36,
             fg_color=p.btn_secondary_bg,
             hover_color=p.btn_secondary_hover,
@@ -411,20 +471,35 @@ class CrashReportModal(ctk.CTkToplevel):
             command=self._on_ignore,
         ).pack(side="right")
 
+    def _collect_extra_secrets(self) -> tuple[str, ...]:
+        secrets_list: list[str] = []
+        for pid in ("gemini", "claude", "openai_compatible"):
+            for k in self._config.get_effective_api_keys(pid):
+                clean = str(k or "").strip()
+                if len(clean) >= 8 and clean not in secrets_list:
+                    secrets_list.append(clean)
+        return tuple(secrets_list)
+
     def _current_payload(self) -> dict[str, Any]:
+        secrets_tuple = self._collect_extra_secrets()
         payload = dict(self._payload)
         if self._desc_entry is not None:
             desc = self._desc_entry.get("1.0", "end-1c").strip()
             if desc:
-                inc = dict(payload.get("incident") or {})
-                inc["summary"] = desc[:200]
-                payload["incident"] = inc
-        return payload
+                payload["summary"] = sanitize_crash_text(desc, secrets_tuple)[:1200]
+        sanitized = _sanitize_tree(payload, secrets_tuple)
+        return enforce_payload_size_limit(sanitized, MAX_REPORT_BYTES)
 
     def _on_copy(self) -> None:
         md = format_offline_markdown(self._current_payload())
-        self.clipboard_clear()
-        self.clipboard_append(md)
+        target = self.master if self.master is not None else self
+        try:
+            target.clipboard_clear()
+            target.clipboard_append(md)
+            target.update_idletasks()
+        except Exception:
+            self.clipboard_clear()
+            self.clipboard_append(md)
         self._status_label.configure(
             text="✓ Rapport copié dans le presse-papier.",
             text_color=self._palette.success_text,
@@ -446,6 +521,7 @@ class CrashReportModal(ctk.CTkToplevel):
 
     def _on_send(self) -> None:
         payload = self._current_payload()
+        extra_secrets = self._collect_extra_secrets()
         worker_url = resolve_worker_url(self._config)
         self._send_btn.configure(state="disabled", text="Envoi…")
         self._status_label.configure(
@@ -454,12 +530,18 @@ class CrashReportModal(ctk.CTkToplevel):
         )
 
         def _worker() -> None:
-            client = (
-                self._client_factory(worker_url)
-                if callable(self._client_factory)
-                else BugReportClient(worker_url)
-            )
-            res = client.send_report(payload)
+            try:
+                client = (
+                    self._client_factory(worker_url)
+                    if callable(self._client_factory)
+                    else BugReportClient(worker_url)
+                )
+                res = client.send_report(payload, extra_secrets=extra_secrets)
+                ok = bool(res.ok)
+                msg = str(res.message)
+            except Exception as exc:
+                ok = False
+                msg = f"Échec de l'envoi : {str(exc)[:110]}"
 
             def _apply() -> None:
                 try:
@@ -468,28 +550,65 @@ class CrashReportModal(ctk.CTkToplevel):
                 except Exception:
                     return
                 self._send_btn.configure(state="normal", text="Envoyer le rapport")
-                if res.ok:
+                if ok:
                     if callable(self._on_resolved):
                         self._on_resolved()
                     if callable(self._on_notify):
-                        self._on_notify(res.message, "success")
+                        self._on_notify(msg, "success")
                     self._status_label.configure(
-                        text="✓ " + res.message,
+                        text="✓ " + msg,
                         text_color=self._palette.success_text,
                     )
                     self.after(900, self.destroy)
                 else:
                     self._status_label.configure(
-                        text="! " + res.message,
+                        text="! " + msg,
                         text_color=self._palette.warning_text,
                     )
 
+            if callable(self._post_ui):
+                self._post_ui(_apply)
+            else:
+                self._local_ui_queue.put(_apply)
+
+        if not callable(self._post_ui):
+            self._schedule_local_poll()
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _schedule_local_poll(self) -> None:
+        if self._local_poll_id is not None:
+            return
+        try:
+            if not self.winfo_exists():
+                return
+            self._local_poll_id = self.after(60, self._drain_local_ui_queue)
+        except Exception:
+            pass
+
+    def _drain_local_ui_queue(self) -> None:
+        self._local_poll_id = None
+        try:
+            while True:
+                fn = self._local_ui_queue.get_nowait()
+                fn()
+        except queue.Empty:
+            pass
+        except Exception:
+            pass
+        try:
+            if self.winfo_exists():
+                self._schedule_local_poll()
+        except Exception:
+            pass
+
+    def destroy(self) -> None:
+        if self._local_poll_id is not None:
             try:
-                self.after(0, _apply)
+                self.after_cancel(self._local_poll_id)
             except Exception:
                 pass
-
-        threading.Thread(target=_worker, daemon=True).start()
+            self._local_poll_id = None
+        super().destroy()
 
     def _on_ignore(self) -> None:
         if self._is_crash and callable(self._on_resolved):
@@ -520,10 +639,12 @@ class QRTransferModal(ctk.CTkToplevel):
         self.minsize(460, 520)
         _apply_window_icon(self, ico_path)
         _center_modal(self, master, 500, 600)
+        bring_toplevel_to_front(self, master)
         self.bind("<Escape>", lambda _e: self._close())
         self.protocol("WM_DELETE_WINDOW", self._close)
 
         self._build_ui()
+        install_focus_rings(self, self._palette)
         self._refresh_qr()
 
     def _build_ui(self) -> None:
@@ -531,7 +652,7 @@ class QRTransferModal(ctk.CTkToplevel):
         outer = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -547,8 +668,8 @@ class QRTransferModal(ctk.CTkToplevel):
         ctk.CTkLabel(
             outer,
             text=(
-                "Ouvrez Tuxthographe sur votre téléphone, scannez ce QR code puis saisissez "
-                "le code à 6 chiffres ci-dessous. Vos clés sont chiffrées de bout en bout."
+                "Ouvre Tuxthographe sur ton téléphone, scanne ce QR code puis saisis "
+                "le code à 6 chiffres ci-dessous. Tes clés sont chiffrées de bout en bout."
             ),
             font=(UI_FONT, 12),
             text_color=p.text_secondary,
@@ -556,7 +677,7 @@ class QRTransferModal(ctk.CTkToplevel):
             justify="center",
         ).pack(padx=18, pady=(0, 12))
 
-        self._qr_holder = ctk.CTkFrame(outer, fg_color="#FFFFFF", corner_radius=10, width=252, height=252)
+        self._qr_holder = ctk.CTkFrame(outer, fg_color="#FFFFFF", corner_radius=4, width=252, height=252)
         self._qr_holder.pack(pady=4)
         self._qr_label = ctk.CTkLabel(self._qr_holder, text="")
         self._qr_label.pack(padx=10, pady=10)
@@ -619,7 +740,7 @@ class QRTransferModal(ctk.CTkToplevel):
 
     def _has_any_key(self) -> bool:
         for pid in ("gemini", "claude", "openai_compatible"):
-            if self._config.get_effective_api_keys(pid):
+            if self._config.get_stored_api_keys(pid):
                 return True
         return False
 
@@ -629,7 +750,7 @@ class QRTransferModal(ctk.CTkToplevel):
         self._pin_label.configure(text=f"PIN : {formatted_pin}")
         if not self._has_any_key():
             self._qr_label.configure(
-                text="Ajoutez d'abord au moins\nune clé API dans Moteur & Clés.",
+                text="Ajoute d'abord au moins\nune clé API dans Moteur & Clés.",
                 image=None,
                 text_color="#111827",
                 font=(UI_FONT, 12),
@@ -644,7 +765,7 @@ class QRTransferModal(ctk.CTkToplevel):
             self._qr_ctk_img = ctk.CTkImage(light_image=pil_img, dark_image=pil_img, size=(232, 232))
             self._qr_label.configure(image=self._qr_ctk_img, text="")
             self._info_label.configure(
-                text=f"QR compact prêt ({len(payload)} octets) — fonctionne même sans Wi-Fi commun."
+                text="QR prêt — fonctionne même sans Wi-Fi commun."
             )
         except Exception as exc:
             self._qr_label.configure(
@@ -690,6 +811,10 @@ class QRTransferModal(ctk.CTkToplevel):
         self._stop_lan()
         self.destroy()
 
+    def destroy(self) -> None:
+        self._stop_lan()
+        super().destroy()
+
 
 class AIHelpModal(ctk.CTkToplevel):
     """Aide (mon IA) PC : copie uniquement le prompt sanitisé (aucun lien vers un site d'IA, Q4.2)."""
@@ -732,15 +857,19 @@ class AIHelpModal(ctk.CTkToplevel):
         self.minsize(480, 320)
         _apply_window_icon(self, ico_path)
         _center_modal(self, master, 540, 420)
+        bring_toplevel_to_front(self, master)
         self.bind("<Escape>", lambda _e: self.destroy())
 
         self._copy_prompt()
         self._build_ui()
+        install_focus_rings(self, self._palette)
 
     def _copy_prompt(self) -> None:
         try:
-            self.clipboard_clear()
-            self.clipboard_append(self.action.clipboard_text)
+            target = self.master if self.master is not None else self
+            target.clipboard_clear()
+            target.clipboard_append(self.action.clipboard_text)
+            target.update_idletasks()
         except Exception:
             pass
 
@@ -749,7 +878,7 @@ class AIHelpModal(ctk.CTkToplevel):
         outer = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -868,9 +997,11 @@ class UpdateAvailableModal(ctk.CTkToplevel):
         self.minsize(460, 310)
         _apply_window_icon(self, ico_path)
         _center_modal(self, master, 520, 380)
+        bring_toplevel_to_front(self, master)
         self.bind("<Escape>", lambda _e: self.destroy())
 
         self._build_ui()
+        install_focus_rings(self, self._palette)
 
     def _build_ui(self) -> None:
         p = self._palette
@@ -878,7 +1009,7 @@ class UpdateAvailableModal(ctk.CTkToplevel):
         outer = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -886,7 +1017,7 @@ class UpdateAvailableModal(ctk.CTkToplevel):
 
         ctk.CTkLabel(
             outer,
-            text=f"Nouvelle version disponible : {u.latest_version}",
+            text=f"↑  Nouvelle version disponible : {u.latest_version}",
             font=(UI_FONT, 16, "bold"),
             text_color=p.text_primary,
             anchor="w",
@@ -986,13 +1117,14 @@ class MeteredDownloadConfirmModal(ctk.CTkToplevel):
         self.minsize(440, 240)
         _apply_window_icon(self, ico_path)
         _center_modal(self, master, 470, 260)
+        bring_toplevel_to_front(self, master, modal=True)
         self.bind("<Escape>", lambda _e: self.destroy())
 
         p = self._palette
         outer = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -1009,8 +1141,8 @@ class MeteredDownloadConfirmModal(ctk.CTkToplevel):
         ctk.CTkLabel(
             outer,
             text=(
-                f"Votre réseau semble être une {network_reason}.\n"
-                f"Télécharger « {item_label} » ({size_label}) utilisera votre forfait de données."
+                f"Ton réseau semble être une {network_reason}.\n"
+                f"Télécharger « {item_label} » ({size_label}) utilisera ton forfait de données."
             ),
             font=(UI_FONT, 13),
             text_color=p.text_primary,
@@ -1046,3 +1178,88 @@ class MeteredDownloadConfirmModal(ctk.CTkToplevel):
             text_color=p.btn_secondary_text,
             command=self.destroy,
         ).pack(side="right")
+        install_focus_rings(self, p)
+
+
+class CreditsModal(ctk.CTkToplevel):
+    """Fenêtre « À propos & Crédits » affichant CREDITS.md complet."""
+
+    def __init__(
+        self,
+        master: tk.Misc,
+        *,
+        palette: Optional[ThemePalette] = None,
+        ico_path: Optional[Path] = None,
+    ) -> None:
+        super().__init__(master)
+        self._palette = palette or DARK_PALETTE
+        self.title(f"Tuxthographe {__version__} — À propos & Crédits")
+        self.configure(fg_color=self._palette.window_bg)
+        self.minsize(520, 420)
+        _apply_window_icon(self, ico_path)
+        _center_modal(self, master, 640, 560)
+        bring_toplevel_to_front(self, master)
+        self.bind("<Escape>", lambda _e: self.destroy())
+
+        p = self._palette
+        outer = ctk.CTkFrame(
+            self,
+            fg_color=p.surface,
+            corner_radius=4,
+            border_width=p.border_width,
+            border_color=p.border,
+        )
+        outer.pack(fill="both", expand=True, padx=16, pady=16)
+
+        ctk.CTkLabel(
+            outer,
+            text=f"À propos de Tuxthographe v{__version__}",
+            font=(UI_FONT, 16, "bold"),
+            text_color=p.text_primary,
+            anchor="w",
+        ).pack(fill="x", padx=18, pady=(16, 8))
+
+        content = self._load_credits_text()
+        box = ctk.CTkTextbox(
+            outer,
+            font=(UI_FONT, 12),
+            fg_color=p.input_bg,
+            text_color=p.text_primary,
+            border_width=p.border_width,
+            border_color=p.border,
+            wrap="word",
+        )
+        box.pack(fill="both", expand=True, padx=18, pady=(0, 12))
+        box.insert("1.0", content)
+        box.configure(state="disabled")
+
+        btns = ctk.CTkFrame(outer, fg_color="transparent")
+        btns.pack(fill="x", padx=18, pady=(0, 16))
+        ctk.CTkButton(
+            btns,
+            text="Fermer",
+            width=100,
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            command=self.destroy,
+        ).pack(side="right")
+        install_focus_rings(self, p)
+
+    @staticmethod
+    def _load_credits_text() -> str:
+        candidates = [
+            resolve_resource_path("CREDITS.md"),
+            Path(__file__).resolve().parents[2] / "CREDITS.md",
+        ]
+        for path in candidates:
+            try:
+                if path.exists() and path.is_file():
+                    return path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+        return (
+            f"Tuxthographe v{__version__}\n\n"
+            "Assistant de correction et de reformulation libre et accessible.\n"
+            "(Fichier CREDITS.md introuvable.)"
+        )

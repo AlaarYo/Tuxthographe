@@ -20,7 +20,7 @@ from tuxthographe.core.model_downloader import (
     get_storage_usage,
 )
 from tuxthographe.theme import ThemePalette
-from tuxthographe.ui.helpers import UI_FONT
+from tuxthographe.ui.helpers import UI_FONT, checkbox_colors, option_menu_colors
 from tuxthographe.ui.modals import MeteredDownloadConfirmModal
 
 
@@ -31,15 +31,18 @@ class LocalAIPanel(ctk.CTkFrame):
         super().__init__(
             master,
             fg_color=palette.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=palette.border_width,
             border_color=palette.border,
         )
         self.app = app
         self._palette = palette
-        self._active_handle: Optional[DownloadHandle] = None
-        self._downloading_id: str = ""
         self._build()
+        if hasattr(self.app, "subscribe_local_download"):
+            self.app.subscribe_local_download(self._on_download_state)
+        self.bind("<Destroy>", self._on_destroy, add="+")
+        if hasattr(self.app, "get_local_download_state"):
+            self._on_download_state(self.app.get_local_download_state())
 
     def _build(self) -> None:
         p = self._palette
@@ -54,6 +57,7 @@ class LocalAIPanel(ctk.CTkFrame):
         ).pack(fill="x", padx=18, pady=(16, 4))
 
         hw = probe_hardware(models_dir=cfg.get_models_dir())
+        self._hw = hw
         ctk.CTkLabel(
             self,
             text=build_hardware_summary_fr(hw),
@@ -65,7 +69,7 @@ class LocalAIPanel(ctk.CTkFrame):
         ).pack(fill="x", padx=18, pady=(0, 10))
 
         # Stockage + espace libre
-        storage_box = ctk.CTkFrame(self, fg_color=p.surface_alt, corner_radius=8)
+        storage_box = ctk.CTkFrame(self, fg_color=p.surface_alt, corner_radius=4)
         storage_box.pack(fill="x", padx=18, pady=(0, 12))
         s_row = ctk.CTkFrame(storage_box, fg_color="transparent")
         s_row.pack(fill="x", padx=12, pady=10)
@@ -104,7 +108,7 @@ class LocalAIPanel(ctk.CTkFrame):
         ).pack(side="right")
 
         # Barre de progression intégrée (masquée hors téléchargement)
-        self._dl_frame = ctk.CTkFrame(self, fg_color=p.accent_subtle, corner_radius=8)
+        self._dl_frame = ctk.CTkFrame(self, fg_color=p.accent_subtle, corner_radius=4)
         self._dl_label = ctk.CTkLabel(
             self._dl_frame,
             text="",
@@ -147,7 +151,7 @@ class LocalAIPanel(ctk.CTkFrame):
 
         # Réglages batterie (Mode Avancé uniquement)
         if cfg.advanced_mode:
-            adv = ctk.CTkFrame(self, fg_color=p.surface_alt, corner_radius=8)
+            adv = ctk.CTkFrame(self, fg_color=p.surface_alt, corner_radius=4)
             adv.pack(fill="x", padx=18, pady=(0, 16))
             ctk.CTkLabel(
                 adv,
@@ -163,6 +167,7 @@ class LocalAIPanel(ctk.CTkFrame):
                 text="Activer l'économie d'énergie automatique sur batterie",
                 variable=bat_var,
                 command=lambda: self.app.update_config_field("battery_saver_enabled", bat_var.get()),
+                **checkbox_colors(p),
             ).pack(anchor="w", padx=12, pady=3)
 
             os_only_var = tk.BooleanVar(value=bool(cfg.battery_saver_os_only))
@@ -171,6 +176,7 @@ class LocalAIPanel(ctk.CTkFrame):
                 text="Déclencher uniquement quand le mode économie de Windows/Linux est actif",
                 variable=os_only_var,
                 command=lambda: self.app.update_config_field("battery_saver_os_only", os_only_var.get()),
+                **checkbox_colors(p),
             ).pack(anchor="w", padx=12, pady=3)
 
             row_bat = ctk.CTkFrame(adv, fg_color="transparent")
@@ -180,6 +186,7 @@ class LocalAIPanel(ctk.CTkFrame):
                 row_bat,
                 values=["Cloud (avec avertissement)", "Grammalecte (hors-ligne)"],
                 width=220,
+                **option_menu_colors(p),
                 command=lambda lbl: self.app.update_config_field(
                     "battery_saver_fallback",
                     "cloud" if lbl.startswith("Cloud") else "grammalecte",
@@ -198,9 +205,38 @@ class LocalAIPanel(ctk.CTkFrame):
 
         manifest = load_models_manifest()
         all_models = get_manifest_models(manifest=manifest)
-        # Q3.3 : en Mode Simple, 1 seul modèle recommandé par palier
+        hw = getattr(self, "_hw", None)
+        # Q3.3 / Q7.2 : en Mode Simple, 1 seul modèle recommandé par palier ;
+        # sur PC limité (4 Go RAM ou sans AVX2), n'afficher que la correction classique (sans IA).
         if not cfg.advanced_mode:
-            visible = [m for m in all_models if not m.get("advanced_only", False)]
+            simple_models = [m for m in all_models if not m.get("advanced_only", False)]
+            if recommended_tier == "classique":
+                visible = [
+                    m for m in simple_models if m.get("tier") == "classique" or m.get("engine_kind") == "classic_no_ai"
+                ]
+                ctk.CTkLabel(
+                    self._models_container,
+                    text=(
+                        "Ton ordinateur dispose de peu de mémoire vive : la correction classique (sans IA) "
+                        "est affichée pour rester fluide. Les modèles IA locaux restent accessibles dans les options avancées."
+                    ),
+                    font=(UI_FONT, 11),
+                    text_color=p.text_muted,
+                    wraplength=640,
+                    justify="left",
+                    anchor="w",
+                ).pack(fill="x", pady=(0, 6))
+            elif hw is not None and getattr(hw, "ram_total_mb", 0) > 0:
+                ram_gb = hw.ram_total_mb / 1024.0
+                visible = [
+                    m
+                    for m in simple_models
+                    if m.get("engine_kind") == "classic_no_ai"
+                    or m.get("tier") == recommended_tier
+                    or float(m.get("min_ram_gb", 0) or 0) <= ram_gb + 0.5
+                ]
+            else:
+                visible = simple_models
         else:
             visible = all_models
 
@@ -217,7 +253,7 @@ class LocalAIPanel(ctk.CTkFrame):
             card = ctk.CTkFrame(
                 self._models_container,
                 fg_color=p.surface_alt,
-                corner_radius=8,
+                corner_radius=4,
                 border_width=p.border_width,
                 border_color=p.accent_text if is_reco else p.border,
             )
@@ -275,110 +311,108 @@ class LocalAIPanel(ctk.CTkFrame):
                     command=lambda m_id=mid, lbl=name, sz=size_lbl: self.start_install(m_id, lbl, sz),
                 ).pack()
 
+    def _on_destroy(self, event: object = None) -> None:
+        if getattr(event, "widget", None) is self and hasattr(self.app, "unsubscribe_local_download"):
+            self.app.unsubscribe_local_download(self._on_download_state)
+
+    def refresh_models_view(self) -> None:
+        try:
+            if not self.winfo_exists():
+                return
+            self._refresh_storage_label()
+            hw = probe_hardware(models_dir=self.app.config.get_models_dir())
+            self._hw = hw
+            self._populate_models(hw.recommended_tier)
+        except Exception:
+            pass
+
+    def _on_download_state(self, state: dict[str, Any]) -> None:
+        try:
+            if not self.winfo_exists():
+                return
+            if state.get("active"):
+                self._dl_frame.pack(fill="x", padx=18, pady=(0, 12))
+                pct = max(0.0, min(1.0, float(state.get("percent", 0.0)) / 100.0))
+                self._dl_bar.set(pct)
+                self._dl_label.configure(text=str(state.get("status_text") or "Téléchargement…"))
+                self._dl_pause_btn.configure(text="Reprendre" if state.get("paused") else "Pause")
+            else:
+                self._dl_frame.pack_forget()
+        except Exception:
+            pass
+
     def start_install(self, model_id: str, label: str, size_label: str, *, allow_metered: bool = False) -> None:
-        local_ai = getattr(self.app.controller, "local_ai", None)
-        if local_ai is None:
-            self.app.notify("Gestionnaire hors-ligne indisponible.", "warning")
+        try:
+            if not self.winfo_exists():
+                return
+        except Exception:
             return
-        if self._active_handle is not None:
-            self.app.notify("Un téléchargement est déjà en cours.", "info")
-            return
-
-        handle = DownloadHandle()
-        self._active_handle = handle
-        self._downloading_id = model_id
-        self._dl_frame.pack(fill="x", padx=18, pady=(0, 12))
-        self._dl_label.configure(text=f"Préparation de {label}…")
-        self._dl_bar.set(0.0)
-        self._dl_pause_btn.configure(text="Pause")
-
-        def _on_prog(prog: DownloadProgress) -> None:
-            def _ui() -> None:
-                try:
-                    if not self.winfo_exists():
-                        return
-                except Exception:
-                    return
-                pct = prog.percent / 100.0 if prog.total_bytes else 0.0
-                self._dl_bar.set(max(0.0, min(1.0, pct)))
-                self._dl_label.configure(
-                    text=f"{label} · {prog.percent:.0f} % · {prog.speed_mb_s:.1f} Mo/s"
-                )
-            try:
-                self.after(0, _ui)
-            except Exception:
-                pass
-
-        def _worker() -> None:
-            try:
-                local_ai.install_tier(
-                    model_id,
-                    allow_metered=allow_metered or bool(self.app.config.allow_metered_downloads),
-                    handle=handle,
-                    on_progress=_on_prog,
-                )
-                def _done() -> None:
-                    self._active_handle = None
-                    self._dl_frame.pack_forget()
-                    self.app.notify(f"{label} est installé et prêt à l'emploi !", "success")
-                    self.app.refresh_all_status()
-                    hw = probe_hardware(models_dir=self.app.config.get_models_dir())
-                    self._populate_models(hw.recommended_tier)
-                self.after(0, _done)
-            except MeteredConnectionBlockedError:
-                def _ask_metered() -> None:
-                    self._active_handle = None
-                    self._dl_frame.pack_forget()
-                    MeteredDownloadConfirmModal(
-                        self.app.root,
-                        item_label=label,
-                        size_label=size_label or "données",
-                        palette=self._palette,
-                        ico_path=self.app.ico_path,
-                        on_confirm=lambda: self.start_install(model_id, label, size_label, allow_metered=True),
-                    )
-                self.after(0, _ask_metered)
-            except Exception as exc:
-                def _err() -> None:
-                    self._active_handle = None
-                    self._dl_frame.pack_forget()
-                    self.app.notify(f"Installation interrompue : {str(exc)[:100]}", "warning")
-                self.after(0, _err)
-
-        threading.Thread(target=_worker, daemon=True).start()
+        if hasattr(self.app, "start_local_model_download"):
+            self.app.start_local_model_download(
+                model_id,
+                label,
+                size_label,
+                allow_metered=allow_metered,
+                dialog_parent=self.app.root,
+            )
 
     def _toggle_pause_download(self) -> None:
-        if self._active_handle is None:
-            return
-        if self._active_handle.is_paused:
-            self._active_handle.resume()
-            self._dl_pause_btn.configure(text="Pause")
-        else:
-            self._active_handle.pause()
-            self._dl_pause_btn.configure(text="Reprendre")
+        if hasattr(self.app, "pause_or_resume_local_download"):
+            self.app.pause_or_resume_local_download()
 
     def _cancel_download(self) -> None:
-        if self._active_handle is not None:
-            self._active_handle.cancel()
-            self._active_handle = None
-        self._dl_frame.pack_forget()
+        if hasattr(self.app, "cancel_local_download"):
+            self.app.cancel_local_download()
+        try:
+            self._dl_frame.pack_forget()
+        except Exception:
+            pass
 
     def _move_storage(self) -> None:
+        dl_st = self.app.get_local_download_state() if hasattr(self.app, "get_local_download_state") else {}
+        if dl_st.get("active"):
+            self.app.notify("Patiente la fin du téléchargement avant de déplacer le dossier.", "warning")
+            return
         new_dir = filedialog.askdirectory(title="Choisir le nouveau dossier de stockage des modèles")
         if not new_dir:
             return
         local_ai = getattr(self.app.controller, "local_ai", None)
         if local_ai is None:
             return
-        try:
-            local_ai.move_storage(Path(new_dir))
-            self.app.update_config_field("local_models_dir", str(Path(new_dir)))
-            self._refresh_storage_label()
-            self.app.notify("Dossier de stockage déplacé.", "success")
-        except Exception as exc:
-            self.app.notify(f"Déplacement impossible : {str(exc)[:90]}", "warning")
+        target = Path(new_dir)
+        self.app.notify("Déplacement des modèles en cours…", "working")
+
+        def _post(fn: Any) -> None:
+            if hasattr(self.app, "post_ui"):
+                self.app.post_ui(fn)
+            elif hasattr(self.app, "ui_queue"):
+                self.app.ui_queue.put(("run_ui", fn))
+
+        def _worker() -> None:
+            try:
+                local_ai.move_storage(target)
+
+                def _done() -> None:
+                    self.app.update_config_field("local_models_dir", str(target))
+                    try:
+                        if self.winfo_exists():
+                            self._refresh_storage_label()
+                    except Exception:
+                        pass
+                    self.app.notify("Dossier de stockage déplacé.", "success")
+
+                _post(_done)
+            except Exception as exc:
+                msg = str(exc)[:90]
+                _post(lambda m=msg: self.app.notify(f"Déplacement impossible : {m}", "warning"))
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _delete_models(self) -> None:
+        dl_st = self.app.get_local_download_state() if hasattr(self.app, "get_local_download_state") else {}
+        if dl_st.get("active"):
+            self.app.notify("Annule d'abord le téléchargement en cours avant de supprimer.", "warning")
+            return
         if not messagebox.askyesno(
             "Supprimer les modèles hors-ligne",
             "Supprimer tous les modèles hors-ligne téléchargés sur cet ordinateur ?",
@@ -387,12 +421,35 @@ class LocalAIPanel(ctk.CTkFrame):
         local_ai = getattr(self.app.controller, "local_ai", None)
         if local_ai is None:
             return
-        freed = local_ai.delete_storage()
-        self._refresh_storage_label()
-        hw = probe_hardware(models_dir=self.app.config.get_models_dir())
-        self._populate_models(hw.recommended_tier)
-        self.app.refresh_all_status()
-        self.app.notify(f"Espace libéré : {format_bytes_fr(freed)}", "info")
+
+        def _post(fn: Any) -> None:
+            if hasattr(self.app, "post_ui"):
+                self.app.post_ui(fn)
+            elif hasattr(self.app, "ui_queue"):
+                self.app.ui_queue.put(("run_ui", fn))
+
+        def _worker() -> None:
+            try:
+                freed = local_ai.delete_storage()
+
+                def _done() -> None:
+                    try:
+                        if self.winfo_exists():
+                            self._refresh_storage_label()
+                            hw = probe_hardware(models_dir=self.app.config.get_models_dir())
+                            self._hw = hw
+                            self._populate_models(hw.recommended_tier)
+                    except Exception:
+                        pass
+                    self.app.refresh_all_status()
+                    self.app.notify(f"Espace libéré : {format_bytes_fr(freed)}", "info")
+
+                _post(_done)
+            except Exception as exc:
+                msg = str(exc)[:90]
+                _post(lambda m=msg: self.app.notify(f"Suppression impossible : {m}", "warning"))
+
+        threading.Thread(target=_worker, daemon=True).start()
 
     def _refresh_storage_label(self) -> None:
         cfg = self.app.config

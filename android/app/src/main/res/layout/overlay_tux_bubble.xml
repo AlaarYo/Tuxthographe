@@ -11,10 +11,10 @@
 
     <ImageView
         android:id="@+id/ivBubbleTux"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:contentDescription="@string/app_name"
-        android:padding="2dp"
+        android:padding="6dp"
         android:src="@drawable/ic_tux_professor" />
 
     <ProgressBar
@@ -38,27 +38,33 @@
         <TextView
             android:id="@+id/btnBubbleFast"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:background="@drawable/bg_badge_pill"
-            android:backgroundTint="@color/tux_amber_500"
+            android:backgroundTint="@color/tux_cobalt_500"
             android:contentDescription="Corriger rapidement"
             android:gravity="center"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
             android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp"
             android:text="Corriger"
-            android:textColor="@color/tux_slate_950"
+            android:textColor="@color/tux_white"
             android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/btnBubbleReformulate"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:background="@drawable/bg_badge_pill"
             android:contentDescription="Reformuler le texte"
             android:gravity="center"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
             android:paddingHorizontal="12dp"
+            android:paddingVertical="8dp"
             android:text="Reformuler"
             android:textColor="@color/tux_sky_400"
             android:textSize="12sp"
@@ -67,13 +73,15 @@
         <TextView
             android:id="@+id/btnBubbleUndo"
             android:layout_width="wrap_content"
-            android:layout_height="38dp"
+            android:layout_height="wrap_content"
             android:layout_marginStart="4dp"
             android:background="@drawable/bg_badge_pill"
             android:contentDescription="Annuler la dernière correction"
             android:gravity="center"
-            android:minWidth="38dp"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
             android:paddingHorizontal="8dp"
+            android:paddingVertical="8dp"
             android:text="↩"
             android:textColor="@color/tux_text_primary"
             android:textSize="14sp"
@@ -82,11 +90,13 @@
 
         <TextView
             android:id="@+id/btnBubbleClose"
-            android:layout_width="38dp"
-            android:layout_height="38dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:layout_marginStart="2dp"
             android:contentDescription="Fermer la bulle"
             android:gravity="center"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
             android:text="✕"
             android:textColor="@color/tux_text_secondary"
             android:textSize="14sp" />

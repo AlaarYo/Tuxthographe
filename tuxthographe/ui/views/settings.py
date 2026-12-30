@@ -38,8 +38,11 @@ from tuxthographe.ui.helpers import (
     _THEME_ID_TO_LABEL,
     _THEME_LABEL_TO_ID,
     _closest_choice_label,
+    checkbox_colors,
+    option_menu_colors,
     parse_dictionary_text,
     safe_open_path,
+    switch_colors,
 )
 
 
@@ -57,7 +60,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         card = ctk.CTkFrame(
             self,
             fg_color=p.surface,
-            corner_radius=12,
+            corner_radius=4,
             border_width=p.border_width,
             border_color=p.border,
         )
@@ -95,7 +98,8 @@ class SettingsView(ctk.CTkScrollableFrame):
         theme_menu = ctk.CTkOptionMenu(
             grid,
             values=[lbl for _, lbl in THEME_MODES],
-            command=lambda lbl: self.app.set_theme_mode(_THEME_LABEL_TO_ID.get(lbl, "system")),
+            **option_menu_colors(p),
+            command=lambda lbl: self.app.set_theme_mode(_THEME_LABEL_TO_ID.get(lbl, "light")),
         )
         theme_menu.set(_THEME_ID_TO_LABEL.get(cfg.theme_mode, THEME_MODES[0][1]))
         theme_menu.grid(row=1, column=0, sticky="ew", padx=(0, 8), pady=(4, 8))
@@ -104,6 +108,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         scale_menu = ctk.CTkOptionMenu(
             grid,
             values=[lbl for _, lbl in UI_SCALE_CHOICES],
+            **option_menu_colors(p),
             command=lambda lbl: self.app.set_ui_scale(_SCALE_LABEL_TO_VAL.get(lbl, 1.0)),
         )
         scale_menu.set(_SCALE_VAL_TO_LABEL.get(cfg.ui_scale, _closest_choice_label(cfg.ui_scale, UI_SCALE_CHOICES)))
@@ -113,6 +118,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         dur_menu = ctk.CTkOptionMenu(
             grid,
             values=[lbl for _, lbl in TOAST_DURATION_CHOICES],
+            **option_menu_colors(p),
             command=lambda lbl: self.app.update_config_field(
                 "toast_duration_scale", _DURATION_LABEL_TO_VAL.get(lbl, 1.0)
             ),
@@ -131,6 +137,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text="Sons discrets lors des corrections (accessibilité)",
             variable=sound_var,
             command=lambda: self.app.update_config_field("sound_feedback", sound_var.get()),
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=3)
 
         markers_var = tk.BooleanVar(value=bool(cfg.accessible_diff_markers))
@@ -139,6 +146,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text="Ajouter les marqueurs texte [-/-] et [+/+] dans les changements",
             variable=markers_var,
             command=lambda: self.app.update_config_field("accessible_diff_markers", markers_var.get()),
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=3)
 
         motion_var = tk.BooleanVar(value=bool(cfg.reduced_motion))
@@ -147,6 +155,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text="Réduire les animations",
             variable=motion_var,
             command=lambda: self.app.update_config_field("reduced_motion", motion_var.get()),
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=(3, 14))
 
         # 2. Style naturel anti-tics IA (+ Voie A & Voie B)
@@ -176,6 +185,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text="Activer le style naturel (recommandé)",
             variable=nat_var,
             command=_toggle_nat,
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=(0, 4))
         nat_detail.pack(fill="x", padx=44, pady=(0, 10))
 
@@ -185,6 +195,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text=style_copy["surgical_patch"]["title"],
             variable=patch_var,
             command=lambda: self.app.update_config_field("surgical_patch_enabled", patch_var.get()),
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=(0, 4))
         ctk.CTkLabel(
             c_style,
@@ -202,6 +213,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text=style_copy["style_footprint"]["title"],
             variable=fp_var,
             command=lambda: self.app.update_config_field("style_footprint_enabled", fp_var.get()),
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=(0, 4))
         ctk.CTkLabel(
             c_style,
@@ -214,10 +226,10 @@ class SettingsView(ctk.CTkScrollableFrame):
         ).pack(fill="x", padx=44, pady=(0, 8))
 
         fp_row = ctk.CTkFrame(c_style, fg_color="transparent")
-        fp_row.pack(fill="x", padx=18, pady=(0, 14))
+        fp_row.pack(fill="x", padx=18, pady=(0, 6))
         self._fp_entry = ctk.CTkEntry(
             fp_row,
-            placeholder_text="Collez un court exemple de votre façon d'écrire…",
+            placeholder_text="Colle un court exemple de ta façon d'écrire…",
             height=32,
             fg_color=p.input_bg,
             text_color=p.text_primary,
@@ -234,6 +246,28 @@ class SettingsView(ctk.CTkScrollableFrame):
             text_color=p.btn_secondary_text,
             command=self._add_footprint_example,
         ).pack(side="left", padx=(8, 0))
+
+        fp_status_row = ctk.CTkFrame(c_style, fg_color="transparent")
+        fp_status_row.pack(fill="x", padx=18, pady=(0, 14))
+        self._fp_count_lbl = ctk.CTkLabel(
+            fp_status_row,
+            text="",
+            font=(UI_FONT, 11),
+            text_color=p.text_muted,
+            anchor="w",
+        )
+        self._fp_count_lbl.pack(side="left")
+        self._fp_clear_btn = ctk.CTkButton(
+            fp_status_row,
+            text="Vider",
+            width=64,
+            height=24,
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            command=self._clear_footprint_examples,
+        )
+        self._refresh_footprint_status()
 
         # 3. Mots intouchables
         c_dict = self._card(
@@ -295,6 +329,16 @@ class SettingsView(ctk.CTkScrollableFrame):
             text_color=p.btn_secondary_text,
             command=self._apply_blacklist_suggestions,
         ).pack(side="left", padx=(8, 0))
+        ctk.CTkButton(
+            priv_btns,
+            text="Vider",
+            width=68,
+            height=30,
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            command=self._clear_blacklist,
+        ).pack(side="left", padx=(8, 0))
         self._priv_list_lbl = ctk.CTkLabel(
             c_priv,
             text="",
@@ -321,6 +365,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text="Lancer Tuxthographe automatiquement au démarrage",
             variable=auto_var,
             command=_toggle_autostart,
+            **checkbox_colors(p),
         ).pack(anchor="w", padx=18, pady=(0, 10))
 
         sys_btns = ctk.CTkFrame(c_sys, fg_color="transparent")
@@ -354,6 +399,15 @@ class SettingsView(ctk.CTkScrollableFrame):
         ).pack(side="left", padx=(8, 0))
         ctk.CTkButton(
             sys_btns,
+            text="À propos & Crédits",
+            height=34,
+            fg_color=p.btn_secondary_bg,
+            hover_color=p.btn_secondary_hover,
+            text_color=p.btn_secondary_text,
+            command=self.app.open_credits_modal,
+        ).pack(side="left", padx=(8, 0))
+        ctk.CTkButton(
+            sys_btns,
             text="Revoir le tutoriel",
             height=34,
             fg_color="transparent",
@@ -365,7 +419,7 @@ class SettingsView(ctk.CTkScrollableFrame):
         # 6. Interrupteur Mode Avancé
         c_adv = self._card(
             "Options avancées",
-            "Affiche les réglages techniques (prompts complets, modèles par mode, profils, bêtas et diagnostic).",
+            "Affiche les réglages techniques (instructions IA, modèles par mode, profils, bêtas et diagnostic).",
         )
         adv_var = tk.BooleanVar(value=bool(cfg.advanced_mode))
         ctk.CTkSwitch(
@@ -373,6 +427,7 @@ class SettingsView(ctk.CTkScrollableFrame):
             text="Afficher les options avancées",
             variable=adv_var,
             command=lambda: self.app.set_advanced_mode(adv_var.get()),
+            **switch_colors(p),
         ).pack(anchor="w", padx=18, pady=(0, 12))
 
         if cfg.advanced_mode:
@@ -382,6 +437,7 @@ class SettingsView(ctk.CTkScrollableFrame):
                 text="Inclure les versions bêta (pré-releases) lors des mises à jour",
                 variable=beta_var,
                 command=lambda: self.app.update_config_field("include_prerelease_updates", beta_var.get()),
+                **checkbox_colors(p),
             ).pack(anchor="w", padx=18, pady=(0, 10))
 
             adv_row = ctk.CTkFrame(c_adv, fg_color="transparent")
@@ -431,9 +487,37 @@ class SettingsView(ctk.CTkScrollableFrame):
         if ok:
             self._fp_entry.delete(0, "end")
             self.app.save_and_apply_immediate()
-            self.app.notify("Exemple ajouté à votre empreinte de style.", "success")
+            self._refresh_footprint_status()
+            self.app.notify("Exemple ajouté à ton empreinte de style.", "success")
         else:
             self.app.notify("Limite atteinte ou exemple déjà présent.", "warning")
+
+    def _clear_footprint_examples(self) -> None:
+        cfg = self.app.config
+        if cfg.style_footprint_scope == "per_profile":
+            cfg.style_footprint_by_profile.pop("default", None)
+        else:
+            cfg.style_footprint_examples.clear()
+        self.app.save_and_apply_immediate()
+        self._refresh_footprint_status()
+        self.app.notify("Exemples d'empreinte de style vidés.", "info")
+
+    def _refresh_footprint_status(self) -> None:
+        count = len(self.app.config.get_style_footprint_examples("default"))
+        if count == 0:
+            self._fp_count_lbl.configure(text="Aucun exemple enregistré (0 / 5).")
+            self._fp_clear_btn.pack_forget()
+        else:
+            self._fp_count_lbl.configure(text=f"{count} exemple(s) enregistré(s) (max 5).")
+            self._fp_clear_btn.pack(side="right")
+
+    def _clear_blacklist(self) -> None:
+        cfg = self.app.config
+        cfg.privacy_blacklist_apps.clear()
+        cfg.privacy_blacklist_keywords.clear()
+        self.app.save_and_apply_immediate()
+        self._refresh_blacklist_label()
+        self.app.notify("Liste hors-ligne vidée.", "info")
 
     def _save_dictionary(self) -> None:
         words = parse_dictionary_text(self._dict_entry.get())
@@ -483,9 +567,12 @@ class SettingsView(ctk.CTkScrollableFrame):
         )
         if not out:
             return
-        data = export_portable_config(self.app.config)
-        Path(out).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        self.app.notify("Configuration exportée (sans clé API).", "success")
+        try:
+            data = export_portable_config(self.app.config)
+            Path(out).write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            self.app.notify("Configuration exportée (sans clé API).", "success")
+        except Exception as exc:
+            self.app.notify(f"Export impossible : {str(exc)[:80]}", "warning")
 
     def _import_portable(self) -> None:
         src = filedialog.askopenfilename(
@@ -498,9 +585,9 @@ class SettingsView(ctk.CTkScrollableFrame):
             raw = json.loads(Path(src).read_text(encoding="utf-8"))
             merged, ignored = import_portable_config(self.app.config, raw)
             self.app.config = merged
-            self.app.save_and_apply_immediate()
-            msg = f"Configuration importée ({ignored} clé(s) DPAPI ignorée(s))." if ignored else "Configuration importée."
+            self.app.set_ui_scale(merged.ui_scale, rebuild=False)
+            self.app.set_theme_mode(merged.theme_mode, rebuild=True)
+            msg = f"Configuration importée ({ignored} clé(s) chiffrée(s) locale(s) ignorée(s))." if ignored else "Configuration importée."
             self.app.notify(msg, "success")
-            self.app.rebuild_current_view()
         except Exception as exc:
             self.app.notify(f"Import impossible : {str(exc)[:80]}", "warning")

@@ -177,16 +177,9 @@ def _is_retryable_cross_provider(exc: Exception, status_code: int) -> bool:
     if isinstance(exc, (TTFTTimeoutError, TimeoutError, HTTPTransportError, TransportNetworkError)):
         return True
     low = str(exc or "").lower()
-    return any(
+    return bool(re.search(r"\b(?:429|503|504|529|401|403|402)\b", low)) or any(
         tok in low
         for tok in (
-            "429",
-            "503",
-            "504",
-            "529",
-            "401",
-            "403",
-            "402",
             "quota",
             "resource_exhausted",
             "overloaded",
@@ -204,13 +197,9 @@ def _is_auth_or_quota_error(exc: Exception, status_code: int) -> bool:
     if status_code in (401, 402, 403, 429):
         return True
     low = str(exc or "").lower()
-    return any(
+    return bool(re.search(r"\b(?:429|401|403|402)\b", low)) or any(
         tok in low
         for tok in (
-            "429",
-            "401",
-            "403",
-            "402",
             "resource_exhausted",
             "quota",
             "rate_limit",
@@ -229,15 +218,10 @@ def _is_model_switch_error(exc: Exception, status_code: int) -> bool:
     if isinstance(exc, (TTFTTimeoutError, TimeoutError)):
         return True
     low = str(exc or "").lower()
-    return any(
+    return bool(re.search(r"\b(?:404|503|504|529|500)\b", low)) or any(
         tok in low
         for tok in (
-            "404",
             "not found",
-            "503",
-            "504",
-            "529",
-            "500",
             "unavailable",
             "overloaded",
             "deadline",
@@ -787,6 +771,47 @@ class HybridRouter:
 
         return (None, last_exc)
 
+    def _will_route_to_local_first(
+        self,
+        config,
+        *,
+        exe_name: str = "",
+        window_title: str = "",
+        url: str = "",
+        wm_class: str = "",
+        provider_override: Optional[str] = None,
+    ) -> bool:
+        """Retourne True si la requête sera routée vers un moteur local avant le Cloud."""
+        avail_locals = self._available_local_engines()
+        if not avail_locals:
+            return False
+        priv = self.check_privacy(
+            config,
+            exe_name=exe_name,
+            window_title=window_title,
+            url=url,
+            wm_class=wm_class,
+        )
+        policy = str(getattr(config, "routing_policy", "auto") or "auto").strip().lower()
+        if policy not in ROUTING_POLICIES:
+            policy = "auto"
+        cloud_allowed = (not priv.blocked) and (policy != "private_strict") and self._is_network_online()
+        if not cloud_allowed:
+            return True
+        has_heavy_local = any(not _is_classic_no_ai_engine(n, e) for n, e in avail_locals)
+        battery_saving = self._is_battery_saving(config)
+        if policy == "local_first":
+            bat_fallback = str(getattr(config, "battery_saver_fallback", "cloud") or "cloud").strip().lower()
+            if battery_saving and has_heavy_local and bat_fallback != "grammalecte":
+                return False
+            return True
+        primary_provider = normalize_provider_id(
+            provider_override or config.get_mode_provider("fast")
+        )
+        if not self._build_candidate_providers(primary_provider, config, cloud_allowed=True):
+            return True
+        return False
+
     def _execute_pipeline(
         self,
         text: str,
@@ -805,6 +830,8 @@ class HybridRouter:
         isolate_engines: bool = False,
         natural_style_cleanup: bool = True,
         attempts: Optional[list[AttemptMetric]] = None,
+        fallback_system_prompt: Optional[str] = None,
+        fallback_natural_style_cleanup: Optional[bool] = None,
     ) -> CorrectionResult:
         """Exécute la requête en appliquant l'ordre de priorité inviolable v0.5."""
         eff_timeout = float(timeout_s if timeout_s is not None else config.get_timeout_s(mode_cfg.name))
@@ -1037,15 +1064,21 @@ class HybridRouter:
 
         # Ultime repli local si cloud a échoué (mode auto / local_first)
         if avail_locals and not try_local_first and policy in ("auto", "local_first"):
+            eff_local_prompt = fallback_system_prompt if fallback_system_prompt is not None else system_prompt
+            eff_local_cleanup = (
+                fallback_natural_style_cleanup
+                if fallback_natural_style_cleanup is not None
+                else natural_style_cleanup
+            )
             local_res = self._try_local_engines(
                 text,
                 mode_cfg,
-                system_prompt,
+                eff_local_prompt,
                 eff_timeout,
                 attempts,
                 f"{decision}:cloud_failed",
                 prefer_classic_first=battery_saving,
-                natural_style_cleanup=natural_style_cleanup,
+                natural_style_cleanup=eff_local_cleanup,
             )
             if local_res is not None:
                 return local_res
@@ -1097,7 +1130,17 @@ class HybridRouter:
             "isolate_engines": isolate_engines,
         }
 
-        if should_use_surgical_patch(text, mode_cfg, config, direct_mock=direct_mock):
+        use_surgical = should_use_surgical_patch(
+            text, mode_cfg, config, direct_mock=direct_mock
+        ) and not self._will_route_to_local_first(
+            config,
+            exe_name=exe_name,
+            window_title=window_title,
+            url=url,
+            wm_class=wm_class,
+            provider_override=provider_override,
+        )
+        if use_surgical:
             attempts: list[AttemptMetric] = []
             patch_prompt = build_surgical_patch_prompt(system_prompt)
             patch_res = self._execute_pipeline(
@@ -1107,9 +1150,11 @@ class HybridRouter:
                 config,
                 natural_style_cleanup=False,
                 attempts=attempts,
+                fallback_system_prompt=system_prompt,
+                fallback_natural_style_cleanup=natural_cleanup,
                 **common_kwargs,
             )
-            if getattr(patch_res, "engine_kind", "") == "classic_no_ai":
+            if getattr(patch_res, "engine_kind", "") in ("classic_no_ai", "local_llm"):
                 patch_res.attempts = [a.to_dict() for a in attempts]
                 return patch_res
             raw_candidate = patch_res.raw_output or patch_res.text

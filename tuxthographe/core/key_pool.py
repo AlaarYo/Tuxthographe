@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -61,8 +62,8 @@ def classify_quota_kind(
     if status == 402 or "credit balance" in low or "billing" in low:
         return ("daily", max(float(retry_after_s or 0.0), float(daily_cooldown_s)))
 
-    is_quota = status == 429 or any(
-        tok in low for tok in ("429", "resource_exhausted", "rate_limit", "rate limit", "insufficient_quota", "quota")
+    is_quota = status == 429 or bool(re.search(r"\b429\b", low)) or any(
+        tok in low for tok in ("resource_exhausted", "rate_limit", "rate limit", "insufficient_quota", "quota")
     )
     if not is_quota:
         return ("", 0.0)

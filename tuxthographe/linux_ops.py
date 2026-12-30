@@ -10,8 +10,10 @@ import platform
 import select
 import shutil
 import socket
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -513,7 +515,7 @@ def get_ipc_socket_path() -> Path:
     if runtime:
         return Path(runtime) / "tuxthographe.sock"
     uid = os.getuid() if hasattr(os, "getuid") else 0
-    return Path(f"/tmp/tuxthographe-{uid}.sock")
+    return Path(tempfile.gettempdir()) / f"tuxthographe-{uid}" / "ipc.sock"
 
 
 def send_ipc_command(command: str, socket_path: Optional[Path] = None, timeout_s: float = 1.5) -> bool:
@@ -556,8 +558,20 @@ class SingleInstanceIPC:
                 self.socket_path.unlink()
             except OSError:
                 pass
+        srv: Optional[socket.socket] = None
         try:
-            self.socket_path.parent.mkdir(parents=True, exist_ok=True)
+            parent_dir = self.socket_path.parent
+            parent_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if parent_dir.name.startswith("tuxthographe-"):
+                try:
+                    os.chmod(parent_dir, 0o700)
+                    st = os.lstat(parent_dir)
+                    if hasattr(os, "getuid") and st.st_uid != os.getuid():
+                        raise OSError(f"Répertoire IPC non possédé par l'utilisateur courant : {parent_dir}")
+                    if stat.S_ISLNK(st.st_mode):
+                        raise OSError(f"Lien symbolique refusé pour le répertoire IPC : {parent_dir}")
+                except OSError:
+                    raise
             srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             srv.bind(str(self.socket_path))
             try:
@@ -569,6 +583,11 @@ class SingleInstanceIPC:
             self._server = srv
             return True
         except OSError as exc:
+            if srv is not None:
+                try:
+                    srv.close()
+                except OSError:
+                    pass
             log.warning("Impossible de créer le socket IPC %s: %s", self.socket_path, exc)
             return True
 
@@ -929,6 +948,7 @@ class ClipboardBackup:
 _clip_seq_counter = 0
 _last_clip_hash = ""
 _clip_lock = threading.Lock()
+_clip_procs: list[subprocess.Popen[bytes]] = []
 
 
 def _read_clipboard_raw() -> str:
@@ -966,9 +986,22 @@ def _read_clipboard_raw() -> str:
     return ""
 
 
+def _reap_clipboard_procs_locked() -> None:
+    if not _clip_procs:
+        return
+    alive: list[subprocess.Popen[bytes]] = []
+    for p in _clip_procs:
+        if p.poll() is None:
+            alive.append(p)
+    _clip_procs[:] = alive
+
+
 def _write_clipboard_daemon_safe(cmd: list[str], data: bytes) -> bool:
     """Lance wl-copy / xclip -i sans capture_output (évite tout deadlock de pipe forké)."""
+    proc: Optional[subprocess.Popen[bytes]] = None
     try:
+        with _clip_lock:
+            _reap_clipboard_procs_locked()
         proc = subprocess.Popen(
             cmd,
             stdin=subprocess.PIPE,
@@ -976,15 +1009,28 @@ def _write_clipboard_daemon_safe(cmd: list[str], data: bytes) -> bool:
             stderr=subprocess.DEVNULL,
         )
         if proc.stdin is not None:
-            proc.stdin.write(data)
-            proc.stdin.close()
+            try:
+                proc.stdin.write(data)
+            finally:
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
         try:
             proc.wait(timeout=0.35)
         except subprocess.TimeoutExpired:
             # Normal pour wl-copy / xclip qui restent résidents pour servir le presse-papier !
-            pass
+            with _clip_lock:
+                _reap_clipboard_procs_locked()
+                _clip_procs.append(proc)
         return True
     except Exception as exc:
+        if proc is not None and proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.2)
+            except Exception:
+                pass
         _set_io_diag(last_error=f"clipboard_write: {exc}")
         return False
 
@@ -1403,10 +1449,68 @@ class GlobalHotkeyManager:
         x11.XPending.argtypes = [ctypes.c_void_p]
         x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
         x11.XFlush.argtypes = [ctypes.c_void_p]
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
         x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+
+        class _XErrorEvent(ctypes.Structure):
+            _fields_ = [
+                ("type", ctypes.c_int),
+                ("display", ctypes.c_void_p),
+                ("resourceid", ctypes.c_ulong),
+                ("serial", ctypes.c_ulong),
+                ("error_code", ctypes.c_ubyte),
+                ("request_code", ctypes.c_ubyte),
+                ("minor_code", ctypes.c_ubyte),
+            ]
+
+        class _XKeyEvent(ctypes.Structure):
+            _fields_ = [
+                ("type", ctypes.c_int),
+                ("serial", ctypes.c_ulong),
+                ("send_event", ctypes.c_int),
+                ("display", ctypes.c_void_p),
+                ("window", ctypes.c_ulong),
+                ("root", ctypes.c_ulong),
+                ("subwindow", ctypes.c_ulong),
+                ("time", ctypes.c_ulong),
+                ("x", ctypes.c_int),
+                ("y", ctypes.c_int),
+                ("x_root", ctypes.c_int),
+                ("y_root", ctypes.c_int),
+                ("state", ctypes.c_uint),
+                ("keycode", ctypes.c_uint),
+                ("same_screen", ctypes.c_int),
+            ]
+
+        class _XEvent(ctypes.Union):
+            _fields_ = [
+                ("type", ctypes.c_int),
+                ("xkey", _XKeyEvent),
+                ("pad", ctypes.c_long * 24),
+            ]
+
+        _ErrorHandlerFn = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(_XErrorEvent))
+        x11.XSetErrorHandler.argtypes = [_ErrorHandlerFn]
+        x11.XSetErrorHandler.restype = ctypes.c_void_p
+        last_x_error = [0]
+
+        def _on_x_error(_dpy: int, ev_ptr: Any) -> int:
+            try:
+                last_x_error[0] = int(ev_ptr.contents.error_code)
+            except Exception:
+                last_x_error[0] = -1
+            return 0
+
+        err_cb = _ErrorHandlerFn(_on_x_error)
+        prev_handler = x11.XSetErrorHandler(err_cb)
 
         dpy = x11.XOpenDisplay(None)
         if not dpy:
+            if prev_handler:
+                try:
+                    x11.XSetErrorHandler(ctypes.cast(prev_handler, _ErrorHandlerFn))
+                except Exception:
+                    pass
             self._emit_status(["Impossible d'ouvrir le Display X11."])
             return
 
@@ -1446,16 +1550,27 @@ class GlobalHotkeyManager:
                     if not kc:
                         errors.append(f"Keycode X11 introuvable pour {hk_str}.")
                         continue
+                    grab_failed = False
                     for extra in ignored_masks:
+                        last_x_error[0] = 0
                         x11.XGrabKey(dpy, kc, mask | extra, root, 0, 1, 1)
+                        x11.XSync(dpy, 0)
+                        if last_x_error[0] != 0:
+                            grab_failed = True
+                            break
+                    if grab_failed:
+                        for extra in ignored_masks:
+                            x11.XUngrabKey(dpy, kc, mask | extra, root)
+                        x11.XSync(dpy, 0)
+                        errors.append(f"Raccourci {hk_str} déjà utilisé par une autre application (X11 BadAccess).")
+                        continue
                     grabbed.append((kc, mask, mode_name))
                 except ValueError as exc:
                     errors.append(str(exc))
             x11.XFlush(dpy)
             self._emit_status(errors)
 
-        # Buffer générique XEvent (192 octets suffisent sur 64-bit)
-        ev_buf = (ctypes.c_char * 192)()
+        ev = _XEvent()
         try:
             _grab_all()
             while not self._stop_flag:
@@ -1470,13 +1585,10 @@ class GlobalHotkeyManager:
                     elif b"R" in cmd:
                         _grab_all()
                 while x11.XPending(dpy) > 0:
-                    x11.XNextEvent(dpy, ev_buf)
-                    ev_type = ctypes.c_int.from_buffer(ev_buf, 0).value
-                    if ev_type == 2:  # KeyPress
-                        # Offsets XKeyEvent 64-bit Linux : state=80 (uint), keycode=84 (uint)
-                        state = ctypes.c_uint.from_buffer(ev_buf, 80).value
-                        keycode = ctypes.c_uint.from_buffer(ev_buf, 84).value
-                        clean_state = state & ~(2 | 16)
+                    x11.XNextEvent(dpy, ctypes.byref(ev))
+                    if ev.type == 2:  # KeyPress
+                        clean_state = int(ev.xkey.state) & ~(2 | 16)
+                        keycode = int(ev.xkey.keycode)
                         for kc, mask, mode_name in grabbed:
                             if kc == keycode and mask == clean_state:
                                 try:
@@ -1487,3 +1599,8 @@ class GlobalHotkeyManager:
         finally:
             _ungrab_all()
             x11.XCloseDisplay(dpy)
+            if prev_handler:
+                try:
+                    x11.XSetErrorHandler(ctypes.cast(prev_handler, _ErrorHandlerFn))
+                except Exception:
+                    pass

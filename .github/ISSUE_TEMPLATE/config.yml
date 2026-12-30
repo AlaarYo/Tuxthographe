@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "Guide rapide en 1 page (pour les proches)"
+    url: https://github.com/AlaarYo/Tuxthographe/blob/main/docs/GUIDE_PROCHES.md
+    about: "Installation simple sur Windows, Android et Linux sans jargon technique."
+  - name: "Discussions & Questions"
+    url: https://github.com/AlaarYo/Tuxthographe/discussions
+    about: "Poser une question, partager une astuce ou échanger autour de Tuxthographe."

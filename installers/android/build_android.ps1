@@ -7,6 +7,7 @@
 param(
     [switch]$SkipTests,
     [switch]$BumpVersion,
+    [switch]$Release,
     # standard = installable en Wi-Fi (sans accessibilité) ; bulle = avec bulle flottante (USB uniquement)
     [ValidateSet("standard", "bulle")]
     [string]$Edition = "standard"
@@ -52,14 +53,16 @@ $env:ANDROID_HOME = $SdkDir
 $env:ANDROID_SDK_ROOT = $SdkDir
 $env:Path = "$JdkDir\bin;$env:Path"
 
+$EditionCap = $Edition.Substring(0, 1).ToUpperInvariant() + $Edition.Substring(1)
 $Tasks = @()
 if (-not $SkipTests) {
-    $Tasks += "testStandardDebugUnitTest"
+    $Tasks += if ($Release) { "test${EditionCap}DebugUnitTest" } else { "testStandardDebugUnitTest" }
 }
-$EditionCap = $Edition.Substring(0, 1).ToUpper() + $Edition.Substring(1)
-$Tasks += "assemble${EditionCap}Debug"
+$BuildVariant = if ($Release) { "Release" } else { "Debug" }
+$BuildTypeDir = if ($Release) { "release" } else { "debug" }
+$Tasks += "assemble${EditionCap}${BuildVariant}"
 
-Write-Host "=== Build Tuxthographe Android v$VersionName (#$VersionCode) — édition $Edition ===" -ForegroundColor Yellow
+Write-Host "=== Build Tuxthographe Android v$VersionName (#$VersionCode) — édition $Edition ($BuildTypeDir) ===" -ForegroundColor Yellow
 Push-Location $AndroidDir
 try {
     & ".\gradlew.bat" @Tasks --no-daemon
@@ -70,19 +73,37 @@ try {
     Pop-Location
 }
 
-$BuiltApk = Join-Path $AndroidDir "app\build\outputs\apk\$Edition\debug\app-$Edition-debug.apk"
+$BuiltApk = Join-Path $AndroidDir "app\build\outputs\apk\$Edition\$BuildTypeDir\app-$Edition-$BuildTypeDir.apk"
 if (-not (Test-Path $BuiltApk)) {
     throw "APK introuvable : $BuiltApk"
 }
 
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
-$OutName = if ($Edition -eq "bulle") { "Tuxthographe-android-bulle-debug.apk" } else { "Tuxthographe-android-debug.apk" }
+if ($Release) {
+    $OutName = if ($Edition -eq "bulle") { "Tuxthographe-$VersionName-bulle.apk" } else { "Tuxthographe-$VersionName-standard.apk" }
+} else {
+    $OutName = if ($Edition -eq "bulle") { "Tuxthographe-android-bulle-debug.apk" } else { "Tuxthographe-android-debug.apk" }
+}
 $OutApk = Join-Path $DistDir $OutName
 Copy-Item -Force -Path $BuiltApk -Destination $OutApk
 
 $Hash = (Get-FileHash -Path $OutApk -Algorithm SHA256).Hash.ToLowerInvariant()
 $SizeBytes = (Get-Item $OutApk).Length
 $BuiltAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+
+if ($Release) {
+    $ShaFile = Join-Path $DistDir "SHA256SUMS.txt"
+    $Existing = @()
+    if (Test-Path $ShaFile) {
+        $Existing = @(Get-Content $ShaFile -Encoding UTF8 | Where-Object { $_ -and ($_ -notmatch [regex]::Escape($OutName)) })
+    }
+    $Existing += "$Hash  $OutName"
+    [System.IO.File]::WriteAllText($ShaFile, (($Existing | Sort-Object) -join "`n") + "`n", (New-Object System.Text.UTF8Encoding($false)))
+    Write-Host ""
+    Write-Host "OK APK Release prêt : $OutApk ($([Math]::Round($SizeBytes / 1MB, 2)) Mo)" -ForegroundColor Green
+    Write-Host "   SHA-256 : $Hash"
+    return
+}
 
 if ($Edition -eq "bulle") {
     Write-Host ""

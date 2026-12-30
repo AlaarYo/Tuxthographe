@@ -24,10 +24,10 @@ STYLE_UI_COPY: dict[str, dict[str, str]] = {
         "title": "Style naturel (éviter les tournures IA)",
         "summary": (
             "Privilégie des phrases simples, directes et humaines, et retire les tics "
-            "typographiques ajoutés automatiquement quand ils n'étaient pas dans votre texte."
+            "typographiques ajoutés automatiquement quand ils n'étaient pas dans ton texte."
         ),
         "when_on": (
-            "Activé (recommandé) : garde votre rythme naturel (mélange de phrases courtes "
+            "Activé (recommandé) : garde ton rythme naturel (mélange de phrases courtes "
             "et longues) et évite les formules toutes faites trop guindées."
         ),
         "when_off": (
@@ -36,35 +36,35 @@ STYLE_UI_COPY: dict[str, dict[str, str]] = {
         ),
         "apply_prompt_button": "Appliquer le nouveau prompt naturel",
         "custom_prompt_notice": (
-            "Vous utilisez un prompt de reformulation personnalisé : il a été conservé tel quel. "
-            "Vous pouvez appliquer le nouveau style naturel à tout moment."
+            "Tu utilises un prompt de reformulation personnalisé : il a été conservé tel quel. "
+            "Tu peux appliquer le nouveau style naturel à tout moment."
         ),
     },
     "surgical_patch": {
         "title": "Correction chirurgicale (textes moyens et longs)",
         "summary": (
-            "Ne modifie que les fautes repérées et laisse tout le reste de votre texte "
+            "Ne modifie que les fautes repérées et laisse tout le reste de ton texte "
             "intact au caractère près."
         ),
         "detail": (
             "Sur les textes d'au moins 200 caractères en Correction rapide, seules les "
             "petites corrections nécessaires sont appliquées. Si la réponse est ambiguë "
             "ou incomplète, l'application bascule automatiquement vers la correction "
-            "habituelle sans perdre votre texte."
+            "habituelle sans perdre ton texte."
         ),
     },
     "style_footprint": {
         "title": "Empreinte de mon style",
         "summary": (
-            "Ajoutez 3 à 5 de vos vrais messages pour que la reformulation reprenne votre "
-            "ton et votre rythme, tout en gardant une orthographe irréprochable."
+            "Ajoute 3 à 5 de tes vrais messages pour que la reformulation reprenne ton "
+            "style et ton rythme, tout en gardant une orthographe irréprochable."
         ),
         "detail": (
-            "Vos exemples servent uniquement de modèle de ton : leur contenu n'est jamais "
-            "recopié. Vous pouvez aussi ajouter un ancien texte en 1 clic depuis "
+            "Tes exemples servent uniquement de modèle de ton : leur contenu n'est jamais "
+            "recopié. Tu peux aussi ajouter un ancien texte en 1 clic depuis "
             "l'Historique. Contrairement à la Correction chirurgicale (qui ne touche "
             "qu'aux fautes), l'Empreinte de mon style accompagne la reformulation avec "
-            "vos propres mots."
+            "tes propres mots."
         ),
     },
     "style_metrics": {
