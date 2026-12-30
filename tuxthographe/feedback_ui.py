@@ -22,7 +22,7 @@ from tuxthographe.telemetry import (
     FeedbackReport,
     OperationTrace,
 )
-from tuxthographe.theme import DARK_PALETTE, ThemePalette
+from tuxthographe.theme import LIGHT_PALETTE, ThemePalette
 
 UI_FONT = "Segoe UI" if sys.platform == "win32" else "DejaVu Sans"
 MONO_FONT = "Consolas" if sys.platform == "win32" else "DejaVu Sans Mono"
@@ -49,25 +49,44 @@ def _open_path_in_os(path: Path) -> bool:
 
 def _apply_window_icon(win: tk.Misc, ico_path: Optional[Path] = None) -> None:
     """Applique l'icône Tux Professeur à une fenêtre Tk/CTk (avec délai anti-écrasement CTk)."""
+    is_root = isinstance(win, tk.Tk)
     try:
         pil_img = create_tux_icon(state="ready", size=64, show_status_dot=False)
         from PIL import ImageTk
 
         photo = ImageTk.PhotoImage(pil_img)
-        win.iconphoto(False, photo)  # type: ignore[attr-defined]
+        win.iconphoto(is_root, photo)  # type: ignore[attr-defined]
         setattr(win, "_tux_icon_photo_ref", photo)
     except Exception:
         pass
     if sys.platform == "win32" and ico_path and ico_path.exists():
+        after_id_holder: list[Optional[str]] = [None]
+
         def _set_ico() -> None:
+            after_id_holder[0] = None
             try:
-                win.iconbitmap(str(ico_path))  # type: ignore[attr-defined]
+                if not win.winfo_exists():
+                    return
+                if is_root:
+                    win.iconbitmap(default=str(ico_path))  # type: ignore[attr-defined]
+                else:
+                    win.iconbitmap(str(ico_path))  # type: ignore[attr-defined]
             except Exception:
                 pass
 
+        def _cancel_ico(_event: object = None) -> None:
+            aid = after_id_holder[0]
+            if aid is not None:
+                after_id_holder[0] = None
+                try:
+                    win.after_cancel(aid)
+                except Exception:
+                    pass
+
         _set_ico()
         try:
-            win.after(250, _set_ico)
+            after_id_holder[0] = win.after(250, _set_ico)
+            win.bind("<Destroy>", _cancel_ico, add="+")
         except Exception:
             pass
 
@@ -88,7 +107,7 @@ class FeedbackDialog(ctk.CTkToplevel):
     ) -> None:
         super().__init__(master)
         self.controller = controller
-        self._palette: ThemePalette = palette or DARK_PALETTE
+        self._palette: ThemePalette = palette or LIGHT_PALETTE
         self._snapshot = dict(active_window_snapshot or {})
         self._on_open_main = on_open_main
         self._on_submitted = on_submitted
@@ -110,7 +129,7 @@ class FeedbackDialog(ctk.CTkToplevel):
         )
 
         self._build_ui(linked_trace_id)
-        self.bind("<Control-Return>", lambda _e: self._submit())
+        self.bind("<Control-Return>", lambda _e: (self._submit(), "break")[1])
         self.bind("<Escape>", lambda _e: self.destroy())
         self.after(80, self._focus_comment)
 
@@ -162,7 +181,7 @@ class FeedbackDialog(ctk.CTkToplevel):
             fg_color=p.surface,
             border_width=p.border_width,
             border_color=p.border,
-            corner_radius=10,
+            corner_radius=4,
         )
         meta_card.pack(fill="x", pady=(0, 10))
 
@@ -194,16 +213,13 @@ class FeedbackDialog(ctk.CTkToplevel):
             font=ctk.CTkFont(family=UI_FONT, size=12, weight="bold"),
             text_color=p.text_primary,
         ).pack(side="left", padx=(16, 8))
+        from tuxthographe.ui.helpers import segmented_button_colors
+
         self._sev_seg = ctk.CTkSegmentedButton(
             row1,
             values=FEEDBACK_SEVERITIES,
             height=30,
-            fg_color=p.surface_alt,
-            selected_color=p.accent,
-            selected_hover_color=p.accent_hover,
-            unselected_color=p.btn_secondary_bg,
-            unselected_hover_color=p.btn_secondary_hover,
-            text_color=p.text_primary,
+            **segmented_button_colors(p),
         )
         self._sev_seg.set("Gênant")
         self._sev_seg.pack(side="left")
@@ -268,7 +284,7 @@ class FeedbackDialog(ctk.CTkToplevel):
             fg_color=p.input_bg,
             border_width=p.border_width,
             border_color=p.border,
-            corner_radius=10,
+            corner_radius=4,
         )
         preview_card.pack(fill="x", pady=(0, 10))
         ctk.CTkLabel(
@@ -477,7 +493,14 @@ class FeedbackDialog(ctk.CTkToplevel):
             include_texts=include_texts,
             include_tech_details=include_tech,
         )
-        paths = self.controller.export_debug_reports()
+        try:
+            paths = self.controller.export_debug_reports()
+        except Exception as exc:
+            self._status_lbl.configure(
+                text=f"! Retour enregistré mais export impossible : {str(exc)[:90]}",
+                text_color=self._palette.warning_text,
+            )
+            return
         self._last_report_paths = paths
         self._status_lbl.configure(
             text=f"✓ Retour #{report.report_id[:6]} enregistré ({paths[0].name})",
@@ -490,7 +513,14 @@ class FeedbackDialog(ctk.CTkToplevel):
 
     def _open_latest_report(self) -> None:
         if self._last_report_paths is None:
-            self._last_report_paths = self.controller.export_debug_reports()
+            try:
+                self._last_report_paths = self.controller.export_debug_reports()
+            except Exception as exc:
+                self._status_lbl.configure(
+                    text=f"! Export impossible : {str(exc)[:90]}",
+                    text_color=self._palette.warning_text,
+                )
+                return
         if not _open_path_in_os(self._last_report_paths[0]):
             self._status_lbl.configure(
                 text="! Impossible d'ouvrir le fichier rapport.",
@@ -523,7 +553,7 @@ class DebugReportsTab:
         self._on_export_reports = on_export_reports
         self._on_copy_text = on_copy_text
         self._on_status = on_status
-        self._palette: ThemePalette = palette or DARK_PALETTE
+        self._palette: ThemePalette = palette or LIGHT_PALETTE
         self._last_md_path: Optional[Path] = None
         self._wl_snippets: dict[str, str] = {}
 
@@ -547,7 +577,7 @@ class DebugReportsTab:
             fg_color=p.surface,
             border_width=p.border_width,
             border_color=p.border,
-            corner_radius=10,
+            corner_radius=4,
         )
         self._diag_card.pack(fill="x", padx=4, pady=(4, 10))
 
@@ -640,7 +670,7 @@ class DebugReportsTab:
                 fg_color=p.surface,
                 border_width=p.border_width,
                 border_color=p.border_strong,
-                corner_radius=10,
+                corner_radius=4,
             )
             wl_card.pack(fill="x", padx=4, pady=(0, 10))
             wl_top = ctk.CTkFrame(wl_card, fg_color="transparent")
@@ -781,6 +811,7 @@ class DebugReportsTab:
             config=self.controller.config,
             ops_module=self.controller._ops,
             hotkey_errors=self.controller.hotkey_errors,
+            local_ai_manager=getattr(self.controller, "local_ai", None),
         )
         plat = env.get("platform") or {}
         cfg = env.get("config") or {}
@@ -836,7 +867,7 @@ class DebugReportsTab:
             fg_color=p.surface,
             border_width=p.border_width,
             border_color=p.border,
-            corner_radius=8,
+            corner_radius=4,
         )
         card.pack(fill="x", pady=4)
         if fb.severity == "Bloquant":
@@ -878,7 +909,7 @@ class DebugReportsTab:
             fg_color=p.surface,
             border_width=p.border_width,
             border_color=border_col,
-            corner_radius=8,
+            corner_radius=4,
         )
         card.pack(fill="x", pady=4)
         top = ctk.CTkFrame(card, fg_color="transparent")

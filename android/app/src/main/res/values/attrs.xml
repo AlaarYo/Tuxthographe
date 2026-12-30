@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <attr name="tuxStatusOk" format="color" />
+    <attr name="tuxStatusWarning" format="color" />
+    <attr name="tuxStatusError" format="color" />
+    <attr name="tuxStatusInfo" format="color" />
+    <attr name="tuxKeySpecialBg" format="color" />
+    <attr name="tuxKeyBorder" format="color" />
+</resources>

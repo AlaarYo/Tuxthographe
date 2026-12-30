@@ -1,0 +1,45 @@
+name: "Proposer une idée / amélioration"
+description: "Suggérer une nouvelle fonctionnalité, un profil d'application ou une amélioration d'accessibilité."
+title: "[Idée] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Toutes les idées sont les bienvenues (ergonomie, accessibilité, nouveaux profils, Linux/Wayland, Android, IA locale, style naturel...). Aucun jargon technique requis !
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Plateforme concernée"
+      multiple: true
+      options:
+        - "Toutes les plateformes"
+        - "Windows 11"
+        - "Linux / NixOS"
+        - "Android"
+        - "Documentation / Accessibilité"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: "Quel besoin ou problème veux-tu résoudre ?"
+      placeholder: "Ex. quand j'écris dans telle application, le ton ou le raccourci..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: "Quelle solution imagines-tu ?"
+      placeholder: "Décris librement l'amélioration souhaitée."
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: "Contexte supplémentaire ou exemples (optionnel)"
+      placeholder: "Captures, références ou alternatives existantes..."

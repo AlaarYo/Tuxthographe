@@ -1,12 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <com.google.android.material.card.MaterialCardView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="8dp"
-    app:cardBackgroundColor="@color/tux_slate_850"
-    app:cardCornerRadius="14dp"
-    app:strokeColor="@color/tux_slate_700"
+    app:cardBackgroundColor="?attr/colorSurface"
+    app:cardCornerRadius="6dp"
+    app:strokeColor="?attr/colorOutline"
     app:strokeWidth="1dp">
 
     <LinearLayout
@@ -27,17 +28,18 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:ellipsize="end"
-                android:maxLines="1"
-                android:text="Chat · gemini-3.5-flash-lite · 420 ms"
-                android:textColor="@color/tux_sky_400"
+                android:maxLines="2"
+                android:textColor="?attr/tuxStatusInfo"
                 android:textSize="12sp"
-                android:textStyle="bold" />
+                android:textStyle="bold"
+                tools:text="Correction · Général" />
 
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/btnHistCopy"
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:contentDescription="Copier le texte corrigé"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="48dp"
@@ -52,9 +54,12 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
+            android:contentDescription="Toucher pour copier le texte original"
             android:ellipsize="end"
+            android:gravity="center_vertical"
             android:maxLines="2"
-            android:textColor="@color/tux_text_secondary"
+            android:minHeight="48dp"
+            android:textColor="?attr/colorOnSurfaceVariant"
             android:textSize="12sp" />
 
         <TextView
@@ -64,7 +69,7 @@
             android:layout_marginTop="4dp"
             android:ellipsize="end"
             android:maxLines="3"
-            android:textColor="@color/tux_text_primary"
+            android:textColor="?attr/colorOnSurface"
             android:textSize="13sp" />
     </LinearLayout>
 </com.google.android.material.card.MaterialCardView>

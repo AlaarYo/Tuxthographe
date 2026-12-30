@@ -1,28 +1,49 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="tux_slate_950">#0B1120</color>
-    <color name="tux_slate_900">#0F172A</color>
-    <color name="tux_slate_850">#162033</color>
-    <color name="tux_slate_800">#1E293B</color>
-    <color name="tux_slate_700">#334155</color>
-    <color name="tux_slate_400">#94A3B8</color>
-    <color name="tux_slate_200">#E2E8F0</color>
-    <color name="tux_slate_100">#F1F5F9</color>
+    <color name="tux_slate_950">#16171A</color>
+    <color name="tux_slate_900">#1C1E22</color>
+    <color name="tux_slate_850">#202226</color>
+    <color name="tux_slate_800">#23262B</color>
+    <color name="tux_slate_700">#343842</color>
+    <color name="tux_slate_400">#969BA8</color>
+    <color name="tux_slate_200">#C6CAD4</color>
+    <color name="tux_slate_100">#F3F4F6</color>
     <color name="tux_white">#FFFFFF</color>
+    <color name="tux_black">#000000</color>
+
+    <color name="tux_cobalt_400">#7FAEF8</color>
+    <color name="tux_cobalt_500">#2E67CE</color>
+    <color name="tux_cobalt_600">#1F4E9E</color>
+    <color name="tux_cobalt_bg">#192742</color>
+    <color name="tux_crimson_500">#A62639</color>
 
     <color name="tux_amber_400">#FBBF24</color>
     <color name="tux_amber_500">#F59E0B</color>
     <color name="tux_amber_600">#D97706</color>
     <color name="tux_amber_bg">#2E210C</color>
 
-    <color name="tux_sky_400">#38BDF8</color>
-    <color name="tux_sky_500">#0EA5E9</color>
-    <color name="tux_sky_bg">#0C2438</color>
+    <color name="tux_sky_400">#7FAEF8</color>
+    <color name="tux_sky_500">#2E67CE</color>
+    <color name="tux_sky_bg">#192742</color>
 
     <color name="tux_emerald_400">#34D399</color>
     <color name="tux_emerald_bg">#0B2921</color>
     <color name="tux_rose_400">#FB7185</color>
     <color name="tux_rose_bg">#33131E</color>
+
+    <color name="tux_hc_accent">#FFE600</color>
+    <color name="tux_hc_border">#FFFFFF</color>
+    <color name="tux_hc_key_special">#262626</color>
+    <color name="tux_hc_ok">#6EE7B7</color>
+    <color name="tux_hc_error">#FDA4AF</color>
+    <color name="tux_hc_info">#7DD3FC</color>
+
+    <color name="tux_emerald_light">#065F46</color>
+    <color name="tux_amber_light">#92400E</color>
+    <color name="tux_rose_light">#BE123C</color>
+    <color name="tux_sky_light">#0369A1</color>
+    <color name="tux_light_key_special">#CBD5E1</color>
+    <color name="tux_light_key_border">#94A3B8</color>
 
     <color name="tux_bg">@color/tux_slate_950</color>
     <color name="tux_surface">@color/tux_slate_900</color>
@@ -30,5 +51,5 @@
     <color name="tux_outline">@color/tux_slate_700</color>
     <color name="tux_text_primary">@color/tux_slate_100</color>
     <color name="tux_text_secondary">@color/tux_slate_400</color>
-    <color name="tux_on_primary">@color/tux_slate_950</color>
+    <color name="tux_on_primary">@color/tux_white</color>
 </resources>

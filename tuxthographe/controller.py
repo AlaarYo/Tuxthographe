@@ -29,6 +29,23 @@ from tuxthographe.context import (
     build_window_context,
     is_browser_exe,
 )
+from tuxthographe.core.error_catalog import (
+    TuxCatalogError,
+    classify_exception,
+    format_catalog_error,
+)
+from tuxthographe.core.crash_guard import record_breadcrumb
+from tuxthographe.core.hardware_probe import probe_battery
+from tuxthographe.core.http_transport import get_shared_transport
+from tuxthographe.core.key_pool import KeyPoolManager
+from tuxthographe.core.local_runtime import LocalAIManager
+from tuxthographe.core.natural_style import analyze_style_metrics
+from tuxthographe.core.network_probe import NetworkProbe
+from tuxthographe.core.routing import HybridRouter
+from tuxthographe.core.uia_rules import should_allow_zero_selection_fallback
+from tuxthographe.engines.claude import ANTHROPIC_API_BASE, ClaudeEngine
+from tuxthographe.engines.gemini import GEMINI_REST_BASE
+from tuxthographe.engines.openai_compat import OpenAICompatibleEngine
 from tuxthographe.gemini_client import GeminiEngine
 from tuxthographe.llm_common import CorrectionResult, should_skip_text
 from tuxthographe.llm_factory import (
@@ -106,6 +123,7 @@ class HistoryEntry:
     pasted_on_return: bool = False
     trace_id: str = ""
     provider: str = ""
+    engine_kind: str = ""
 
     @classmethod
     def from_dict(cls, data: dict) -> "HistoryEntry":
@@ -128,6 +146,7 @@ class HistoryEntry:
             pasted_on_return=bool(data.get("pasted_on_return", False)),
             trace_id=str(data.get("trace_id", "")),
             provider=str(data.get("provider", "")),
+            engine_kind=str(data.get("engine_kind", "")),
         )
 
 
@@ -145,15 +164,40 @@ class TuxthographeController:
         history_path: Optional[Path] = None,
         telemetry: Optional[TelemetryManager] = None,
         telemetry_dir: Optional[Path] = None,
+        router: Optional[HybridRouter] = None,
     ) -> None:
         self.config = config
         self.ui_queue = ui_queue
         self._ops = ops_module if ops_module is not None else platform_ops.get_platform_ops()
         self._is_real_ops = getattr(self._ops, "IS_PLATFORM_MODULE", False) is True
+        self._custom_gemini_engine = gemini_engine is not None
 
         self.llm_registry = LLMEngineRegistry(config=config, gemini_engine=gemini_engine)
         # Alias historique conservé pour rétrocompatibilité (UI / tests existants)
         self.gemini: GeminiEngine = self.llm_registry.gemini
+        self.key_pool = KeyPoolManager()
+        self.network_probe: Optional[NetworkProbe] = NetworkProbe() if self._is_real_ops else None
+        self.local_ai: Optional[LocalAIManager] = (
+            LocalAIManager(
+                config=config,
+                network_probe=self.network_probe,
+                on_status_toast=self._emit_toast,
+            )
+            if self._is_real_ops
+            else None
+        )
+        if router is not None:
+            self.router = router
+        elif self.local_ai is not None and self.network_probe is not None:
+            self.router = HybridRouter(
+                registry=self.llm_registry,
+                key_pool=self.key_pool,
+                local_engines=self.local_ai.get_local_engines_dict(),
+                network_probe=self.network_probe.is_online,
+                battery_probe=probe_battery,
+            )
+        else:
+            self.router = HybridRouter(registry=self.llm_registry, key_pool=self.key_pool)
 
         self._max_history = max_history
         self._async_restore = async_restore
@@ -172,8 +216,12 @@ class TuxthographeController:
             )
 
         self._busy_lock = threading.Lock()
+        self._dispatch_lock = threading.Lock()
+        self._hotkey_pending = False
         self._history_lock = threading.Lock()
+        self._history_write_lock = threading.Lock()
         self._last_win_lock = threading.Lock()
+        self._return_watch_lock = threading.Lock()
         self._last_external_window: dict[str, Any] = {}
         self._last_undo: Optional[dict[str, Any]] = None
         self._cancel_event = threading.Event()
@@ -186,6 +234,7 @@ class TuxthographeController:
         self._worker_thread: Optional[threading.Thread] = None
         self._hotkey_mgr = None
         self.hotkey_errors: list[str] = []
+        self._last_error_code: str = ""
 
         if self.config.persist_history:
             self._load_history()
@@ -193,10 +242,34 @@ class TuxthographeController:
     def _collect_secret_values(self) -> list[str]:
         vals: list[str] = []
         for pid in ("gemini", "claude", "openai_compatible"):
-            k = self.config.get_effective_api_key(pid)
-            if k:
-                vals.append(k)
+            if hasattr(self.config, "get_effective_api_keys"):
+                for k in self.config.get_effective_api_keys(pid):
+                    if k and k not in vals:
+                        vals.append(k)
+            else:
+                k = self.config.get_effective_api_key(pid)
+                if k and k not in vals:
+                    vals.append(k)
         return vals
+
+    def _warmup_tls_async(self) -> None:
+        """Pré-chauffe silencieusement les connexions TLS/HTTP2 au démarrage."""
+        if not self._is_real_ops:
+            return
+        if getattr(self.config, "routing_policy", "auto") == "private_strict":
+            return
+        urls: list[str] = []
+        if self.config.get_effective_api_keys("gemini"):
+            urls.append(GEMINI_REST_BASE)
+        if self.config.get_effective_api_keys("claude"):
+            urls.append(ANTHROPIC_API_BASE)
+        if self.config.get_effective_api_keys("openai_compatible") and self.config.openai_base_url:
+            urls.append(self.config.openai_base_url)
+        if urls:
+            try:
+                get_shared_transport().warmup_endpoints_async(urls)
+            except Exception:
+                pass
 
     def _get_active_provider_for_mode(self, mode_name: str, cfg: Optional[AppConfig] = None) -> str:
         c = cfg or self.config
@@ -308,14 +381,18 @@ class TuxthographeController:
             except Exception:
                 pass
         try:
-            hwnd, exe_name, window_title, url = self._ops.get_active_window_info(
+            raw_info = self._ops.get_active_window_info(
                 read_url=read_url,
                 profiles=self.config.profiles,
             )
         except TypeError:
-            hwnd, exe_name, window_title, url = self._ops.get_active_window_info(
+            raw_info = self._ops.get_active_window_info(
                 read_url=read_url
             )
+        if isinstance(raw_info, (tuple, list)) and len(raw_info) == 4:
+            hwnd, exe_name, window_title, url = raw_info
+        else:
+            hwnd, exe_name, window_title, url = (0, "", "", "")
         return {
             "hwnd": hwnd,
             "pid": 0,
@@ -423,7 +500,11 @@ class TuxthographeController:
                 if item == "feedback":
                     self.trigger_feedback(source="hotkey")
                 else:
-                    self.handle_hotkey(item)
+                    try:
+                        self.handle_hotkey(item)
+                    finally:
+                        with self._dispatch_lock:
+                            self._hotkey_pending = False
         finally:
             uninit = getattr(self._ops, "uninitialize_uia_thread", None)
             if callable(uninit):
@@ -440,12 +521,15 @@ class TuxthographeController:
             return
         if self.paused:
             return
-        self._return_watch_cancel.set()
+        with self._return_watch_lock:
+            self._return_watch_cancel.set()
 
-        if self._busy_lock.locked():
-            self._cancel_event.set()
-            self._emit_toast("Requête annulée", "warning")
-            return
+        with self._dispatch_lock:
+            if self._busy_lock.locked() or self._hotkey_pending:
+                self._cancel_event.set()
+                self._emit_toast("Requête annulée", "warning")
+                return
+            self._hotkey_pending = True
 
         self._start_worker()
         self._work_queue.put(mode_name)
@@ -465,6 +549,7 @@ class TuxthographeController:
     def start_hotkeys(self) -> list[str]:
         self._start_worker()
         self._start_window_tracker()
+        self._warmup_tls_async()
         fb_hk = self.config.feedback_hotkey if self.config.test_mode else ""
         if self._hotkey_mgr is None:
             try:
@@ -518,6 +603,16 @@ class TuxthographeController:
             self._work_queue.put(None)
             self._worker_thread.join(timeout=2.0)
             self._worker_thread = None
+        if self.local_ai is not None:
+            try:
+                self.local_ai.stop()
+            except Exception:
+                pass
+        if self._is_real_ops:
+            try:
+                get_shared_transport().close()
+            except Exception:
+                pass
 
     def _on_hotkey_status(self, errors: list[str]) -> None:
         self.hotkey_errors = list(errors)
@@ -526,6 +621,9 @@ class TuxthographeController:
     def apply_config(self, new_config: AppConfig, persist: bool = True) -> list[str]:
         self.config = new_config
         self.llm_registry.sync_from_config(new_config)
+        if self.local_ai is not None:
+            self.local_ai.sync_from_config(new_config)
+        self.key_pool.reset_auth_errors()
         if persist:
             save_config(new_config)
         if not new_config.persist_history:
@@ -541,19 +639,26 @@ class TuxthographeController:
         errors: list[str] = []
         if self._hotkey_mgr is not None:
             fb_hk = new_config.feedback_hotkey if new_config.test_mode else ""
-            try:
-                errors = self._hotkey_mgr.update_hotkeys(
-                    new_config.fast_mode.hotkey,
-                    new_config.reformulate_mode.hotkey,
-                    feedback_hotkey=fb_hk,
-                )
-            except TypeError:
-                errors = self._hotkey_mgr.update_hotkeys(
-                    new_config.fast_mode.hotkey,
-                    new_config.reformulate_mode.hotkey,
-                )
-            self.hotkey_errors = list(errors)
+            desired_hotkeys = (new_config.fast_mode.hotkey, new_config.reformulate_mode.hotkey, fb_hk)
+            if getattr(self, "_last_applied_hotkeys", None) != desired_hotkeys:
+                try:
+                    errors = self._hotkey_mgr.update_hotkeys(
+                        new_config.fast_mode.hotkey,
+                        new_config.reformulate_mode.hotkey,
+                        feedback_hotkey=fb_hk,
+                    )
+                except TypeError:
+                    errors = self._hotkey_mgr.update_hotkeys(
+                        new_config.fast_mode.hotkey,
+                        new_config.reformulate_mode.hotkey,
+                    )
+                self._last_applied_hotkeys = desired_hotkeys
+                self.hotkey_errors = list(errors)
         return errors
+
+    @property
+    def is_paused(self) -> bool:
+        return bool(self.paused)
 
     def set_paused(self, paused: bool) -> None:
         self.paused = bool(paused)
@@ -592,12 +697,13 @@ class TuxthographeController:
             return
         path = self._resolve_history_path()
         try:
-            with self._history_lock:
-                payload = [asdict(e) for e in self.history]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-            tmp.replace(path)
+            with self._history_write_lock:
+                with self._history_lock:
+                    payload = [asdict(e) for e in self.history]
+                path.parent.mkdir(parents=True, exist_ok=True)
+                tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+                tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+                tmp.replace(path)
         except Exception as exc:
             log.warning("Impossible de sauvegarder history.json: %s", exc)
 
@@ -635,6 +741,7 @@ class TuxthographeController:
             config=self.config,
             ops_module=self._ops,
             hotkey_errors=self.hotkey_errors,
+            local_ai_manager=self.local_ai,
         )
         return self.telemetry.export_reports(env, target_dir=target_dir)
 
@@ -653,6 +760,10 @@ class TuxthographeController:
         self._save_history()
         self.ui_queue.put(("history_updated", None))
 
+    def get_last_error_code(self) -> str:
+        """Retourne le dernier code d'erreur `TUX-*` observé (ou chaîne vide)."""
+        return self._last_error_code
+
     def _finalize_trace(self, trace: OperationTrace, t_start: float) -> None:
         trace.timings_ms["total_ms"] = int((time.monotonic() - t_start) * 1000)
         cb_b, key_b = self._capture_io_backends()
@@ -660,6 +771,18 @@ class TuxthographeController:
             trace.clipboard_backend = cb_b
         if key_b and not trace.key_backend:
             trace.key_backend = key_b
+        if trace.error_code:
+            self._last_error_code = trace.error_code
+        elif trace.outcome in ("success", "unchanged", "pasted_on_return"):
+            self._last_error_code = ""
+        try:
+            app_tok = trace.exe_name or trace.wm_class or trace.event_type
+            detail = f"app={app_tok} profile={trace.resolved_profile_id or '-'} mode={trace.mode_name or '-'} outcome={trace.outcome}"
+            if trace.error_code:
+                detail += f" code={trace.error_code}"
+            record_breadcrumb("trace", detail)
+        except Exception:
+            pass
         self.telemetry.record_trace(trace)
         self.ui_queue.put(("trace_recorded", trace.trace_id))
 
@@ -728,9 +851,10 @@ class TuxthographeController:
     ) -> None:
         """Surveille passivement le retour sur (hwnd, orig_title) pour coller automatiquement."""
         ops = self._ops
-        self._return_watch_cancel.set()
-        cancel_ev = threading.Event()
-        self._return_watch_cancel = cancel_ev
+        with self._return_watch_lock:
+            self._return_watch_cancel.set()
+            cancel_ev = threading.Event()
+            self._return_watch_cancel = cancel_ev
 
         def _watch() -> None:
             deadline = time.monotonic() + timeout_s
@@ -761,7 +885,8 @@ class TuxthographeController:
                         if trace_id:
                             self.telemetry.update_trace(trace_id, paste_ok=False, toast_message="Impossible de coller (fenêtre Admin)")
                         return
-                    entry.pasted_on_return = True
+                    with self._history_lock:
+                        entry.pasted_on_return = True
                     self._save_history()
                     if trace_id:
                         self.telemetry.update_trace(
@@ -814,14 +939,6 @@ class TuxthographeController:
         restored = False
         used_zero_selection = False
         try:
-            api_key = self.config.get_effective_api_key(provider_id)
-            if provider_id != "openai_compatible" and not api_key:
-                msg = f"Clé API {provider_id} manquante — ouvre les paramètres"
-                trace.outcome = "aborted"
-                trace.toast_message = msg
-                self._emit_toast(msg, "warning")
-                return None
-
             action_word = "Reformulation" if mode_name == "reformulate" else "Correction"
 
             # 1. Inspecte la fenêtre active et résout le contexte.
@@ -862,6 +979,33 @@ class TuxthographeController:
             trace.resolved_profile_label = win_ctx.profile_label
             trace.matched_keyword = win_ctx.matched_keyword
 
+            # 1b. Liste noire Confidentialité (priorité absolue : 0 requête réseau si bloquée sans moteur local)
+            priv = self.router.check_privacy(
+                self.config,
+                exe_name=exe_name,
+                window_title=window_title,
+                url=url,
+                wm_class=wm_class,
+            )
+            if priv.blocked and not self.router.has_local_engine(self.config):
+                msg = "Protégé — hors-ligne uniquement. Installe la correction hors-ligne (15 Mo)."
+                trace.outcome = "aborted"
+                trace.error_code = "TUX-PRIV-BLOCK"
+                trace.zero_selection_guard = f"privacy_blacklist:{priv.matched_rule}"
+                trace.routing_decision = f"privacy_blacklist:{priv.matched_rule}"
+                trace.toast_message = msg
+                self._emit_toast(msg, "warning")
+                return None
+
+            # 1c. Vérifie la disponibilité d'au moins un fournisseur/clé ou moteur local
+            if not self.router.has_any_available_provider(mode_name, self.config):
+                msg = f"Clé API {provider_id} manquante — ouvre les paramètres"
+                trace.outcome = "aborted"
+                trace.error_code = "TUX-API-KEY-MISSING"
+                trace.toast_message = msg
+                self._emit_toast(msg, "warning")
+                return None
+
             # 2. Attend le relâchement de tous les modificateurs.
             ops.wait_modifiers_released(0.45)
 
@@ -882,6 +1026,7 @@ class TuxthographeController:
                 restored = True
                 msg = "Fenêtre en mode Administrateur — impossible d'injecter Ctrl+C"
                 trace.outcome = "aborted"
+                trace.error_code = "TUX-OS-ADMIN"
                 trace.toast_message = msg
                 self._emit_toast(msg, "warning")
                 return None
@@ -938,15 +1083,24 @@ class TuxthographeController:
                     trace.focus_details = self._capture_focus_diagnostics()
 
                 if not editable:
-                    if not (reason == "unknown" and win_ctx.profile_id == "chat"):
+                    allow_fb, fb_tag = should_allow_zero_selection_fallback(
+                        reason=str(reason),
+                        exe_name=exe_name,
+                        wm_class=wm_class,
+                        profile_id=win_ctx.profile_id,
+                        is_ide=is_ide,
+                    )
+                    if not allow_fb:
                         ops.restore_clipboard(backup)
                         restored = True
                         msg = "Surligne un texte (zone non éditable)"
                         trace.outcome = "aborted"
+                        trace.error_code = "TUX-UIA-BLOCK"
                         trace.zero_selection_guard = f"not_editable:{reason}"
                         trace.toast_message = msg
                         self._emit_toast(msg, "warning")
                         return None
+                    trace.zero_selection_guard = f"allowed_fallback:{fb_tag}"
 
                 seq1 = ops.get_clipboard_sequence()
                 sent_a = ops.send_ctrl_key("A")
@@ -955,6 +1109,7 @@ class TuxthographeController:
                     restored = True
                     msg = "Fenêtre en mode Administrateur — Ctrl+A bloqué"
                     trace.outcome = "aborted"
+                    trace.error_code = "TUX-OS-ADMIN"
                     trace.zero_selection_guard = "ctrl_a_blocked"
                     trace.toast_message = msg
                     self._emit_toast(msg, "warning")
@@ -1011,6 +1166,11 @@ class TuxthographeController:
             self._emit_toast(f"{action_word} ({win_ctx.display_source})…", "working")
 
             # 7. Construit le prompt système contextualisé et appelle le moteur LLM.
+            fp_examples = (
+                self.config.get_style_footprint_examples(win_ctx.profile_id)
+                if (mode_name == "reformulate" and getattr(self.config, "style_footprint_enabled", False))
+                else []
+            )
             system_prompt = render_system_prompt(
                 mode_cfg=mode_cfg,
                 profile=profile,
@@ -1019,24 +1179,34 @@ class TuxthographeController:
                 window_title=win_ctx.window_title,
                 url=win_ctx.url,
                 include_window_title=self.config.send_window_title_to_ai,
+                natural_style_enabled=bool(getattr(self.config, "natural_style_enabled", True)),
+                style_footprint_examples=fp_examples,
             )
             trace.system_prompt = system_prompt
             timeout_s = self.config.get_timeout_s(mode_name)
-            _, engine = self._get_engine_for_mode(mode_name)
+            use_direct_mock = provider_id == "gemini" and self._custom_gemini_engine
+            engine_override = self.gemini if use_direct_mock else None
 
             t_llm = time.monotonic()
-            try:
-                result: CorrectionResult = engine.process_text(
-                    text,
-                    mode_cfg,
-                    system_prompt,
-                    timeout_s=timeout_s,
-                )
-            except TypeError:
-                result = engine.process_text(text, mode_cfg, system_prompt)
+            result: CorrectionResult = self.router.process_text(
+                text,
+                mode_cfg,
+                system_prompt,
+                self.config,
+                exe_name=exe_name,
+                window_title=window_title,
+                url=url,
+                wm_class=wm_class,
+                timeout_s=timeout_s,
+                engine_override=engine_override,
+                provider_override=provider_id,
+                direct_mock=use_direct_mock,
+            )
             trace.timings_ms["llm_ms"] = int((time.monotonic() - t_llm) * 1000)
+            result.style_metrics = analyze_style_metrics(text, result.text).to_dict()
 
             trace.provider = getattr(result, "provider", "") or provider_id
+            trace.engine_kind = str(getattr(result, "engine_kind", "") or "")
             trace.actual_model = result.model
             trace.corrected_text = result.text
             trace.raw_llm_output = getattr(result, "raw_output", "") or ""
@@ -1044,6 +1214,10 @@ class TuxthographeController:
             trace.input_tokens = result.input_tokens
             trace.output_tokens = result.output_tokens
             trace.thought_tokens = result.thought_tokens
+            trace.ttft_ms = int(getattr(result, "ttft_ms", 0) or 0)
+            trace.key_index = int(getattr(result, "key_index", 0) or 0)
+            trace.routing_decision = str(getattr(result, "routing_decision", "") or "")
+            trace.attempts = list(getattr(result, "attempts", []) or [])
 
             if self._cancel_event.is_set():
                 if used_zero_selection:
@@ -1093,6 +1267,7 @@ class TuxthographeController:
                 clipboard_fallback=False,
                 trace_id=trace.trace_id,
                 provider=trace.provider,
+                engine_kind=trace.engine_kind,
             )
 
             if unchanged:
@@ -1121,6 +1296,12 @@ class TuxthographeController:
                         self._schedule_clipboard_restore(backup, paste_seq, delay_s=0.40)
                         restored = True
                         prefix = "Reformulé" if mode_name == "reformulate" else "Corrigé"
+                        if trace.engine_kind == "classic_no_ai":
+                            prefix = (
+                                "Corrigé (Classique sans IA — pas de reformulation)"
+                                if mode_name == "reformulate"
+                                else "Corrigé (Classique sans IA)"
+                            )
                         sent_suffix = " & envoyé ↵" if auto_sent else ""
                         model_hint = f" ({result.model})" if result.fallback_note else ""
                         msg = f"{prefix}{model_hint}{sent_suffix} (fenêtre ramenée) · {result.latency_ms / 1000:.2f}s"
@@ -1178,6 +1359,7 @@ class TuxthographeController:
                     clipboard_fallback = True
                     msg = "Ctrl+V bloqué (Admin / droits) — résultat copié dans le presse-papier"
                     trace.outcome = "clipboard_fallback"
+                    trace.error_code = "TUX-OS-ADMIN"
                     trace.toast_message = msg
                     self._emit_toast(msg, "warning")
                 else:
@@ -1187,6 +1369,12 @@ class TuxthographeController:
                     self._schedule_clipboard_restore(backup, paste_seq, delay_s=0.40)
                     restored = True
                     prefix = "Reformulé" if mode_name == "reformulate" else "Corrigé"
+                    if trace.engine_kind == "classic_no_ai":
+                        prefix = (
+                            "Corrigé (Classique sans IA — pas de reformulation)"
+                            if mode_name == "reformulate"
+                            else "Corrigé (Classique sans IA)"
+                        )
                     sent_suffix = " & envoyé ↵" if auto_sent else ""
                     model_hint = f" ({result.model})" if result.fallback_note else ""
                     msg = f"{prefix}{model_hint}{sent_suffix} · {result.latency_ms / 1000:.2f}s"
@@ -1234,14 +1422,22 @@ class TuxthographeController:
                     restored = True
                 except Exception:
                     pass
-            friendly = format_provider_error(provider_id, exc)
+            desc = classify_exception(exc, provider=provider_id)
+            friendly = (
+                format_catalog_error(exc, provider=provider_id, include_code=True)
+                if isinstance(exc, TuxCatalogError)
+                else format_provider_error(provider_id, exc)
+            )
             trace.outcome = "error"
+            trace.error_code = desc.code
             trace.error_type = type(exc).__name__
             trace.error_message = str(exc)[:500]
             trace.error_friendly = friendly
             trace.error_traceback = traceback.format_exc(limit=8)
+            if isinstance(exc, TuxCatalogError) and exc.attempts:
+                trace.attempts = list(exc.attempts)
             trace.toast_message = f"Erreur : {friendly}"
-            log.error("Erreur pendant handle_hotkey(%s/%s): %s", provider_id, mode_name, friendly)
+            log.error("Erreur pendant handle_hotkey(%s/%s) [%s]: %s", provider_id, mode_name, desc.code, friendly)
             self._emit_toast(f"Erreur : {friendly}", "error")
             return None
         finally:
@@ -1259,10 +1455,13 @@ class TuxthographeController:
         """Exécute un test direct depuis la zone Bac à sable sans modifier la config active."""
         cfg = config_override or self.config
         provider_id, engine = self._get_engine_for_mode(mode_name, cfg)
-        api_key = cfg.get_effective_api_key(provider_id)
-        if provider_id != "openai_compatible" and not api_key:
-            raise RuntimeError(
-                f"Clé API manquante pour {provider_id}. Configure-la dans l'onglet Général & API."
+        is_override = config_override is not None and config_override is not self.config
+        use_direct_mock = not isinstance(engine, (GeminiEngine, ClaudeEngine, OpenAICompatibleEngine))
+        if not use_direct_mock and not self.router.has_any_available_provider(mode_name, cfg):
+            raise TuxCatalogError(
+                "TUX-API-KEY-MISSING",
+                f"Clé API manquante pour {provider_id}. Configure-la dans l'onglet Général & API.",
+                provider=provider_id,
             )
         if not text.strip():
             raise RuntimeError("Saisis un texte d'exemple avant de lancer le test.")
@@ -1277,6 +1476,11 @@ class TuxthographeController:
             "default": ("notepad.exe", "Sans titre - Bloc-notes", ""),
         }
         app_name, title, url = fake_apps.get(profile.id, ("test.exe", profile.label, ""))
+        fp_examples = (
+            cfg.get_style_footprint_examples(profile.id)
+            if (mode_name == "reformulate" and getattr(cfg, "style_footprint_enabled", False))
+            else []
+        )
         system_prompt = render_system_prompt(
             mode_cfg=mode_cfg,
             profile=profile,
@@ -1285,6 +1489,8 @@ class TuxthographeController:
             window_title=title,
             url=url,
             include_window_title=cfg.send_window_title_to_ai,
+            natural_style_enabled=bool(getattr(cfg, "natural_style_enabled", True)),
+            style_footprint_examples=fp_examples,
         )
 
         t_start = time.monotonic()
@@ -1307,13 +1513,23 @@ class TuxthographeController:
             original_text=text,
         )
         try:
-            result = engine.process_text(
+            result = self.router.process_text(
                 text,
                 mode_cfg,
                 system_prompt,
+                cfg,
+                exe_name=app_name,
+                window_title=title,
+                url=url,
                 timeout_s=cfg.get_timeout_s(mode_name),
+                engine_override=engine,
+                provider_override=provider_id,
+                direct_mock=use_direct_mock,
+                isolate_engines=is_override,
             )
+            result.style_metrics = analyze_style_metrics(text, result.text).to_dict()
             trace.provider = getattr(result, "provider", "") or provider_id
+            trace.engine_kind = str(getattr(result, "engine_kind", "") or "")
             trace.actual_model = result.model
             trace.corrected_text = result.text
             trace.raw_llm_output = getattr(result, "raw_output", "") or ""
@@ -1322,6 +1538,10 @@ class TuxthographeController:
             trace.input_tokens = result.input_tokens
             trace.output_tokens = result.output_tokens
             trace.thought_tokens = result.thought_tokens
+            trace.ttft_ms = int(getattr(result, "ttft_ms", 0) or 0)
+            trace.key_index = int(getattr(result, "key_index", 0) or 0)
+            trace.routing_decision = str(getattr(result, "routing_decision", "") or "")
+            trace.attempts = list(getattr(result, "attempts", []) or [])
             trace.timings_ms["llm_ms"] = result.latency_ms
             trace.outcome = "unchanged" if trace.unchanged else "success"
             result.trace_id = trace.trace_id
@@ -1343,16 +1563,25 @@ class TuxthographeController:
                 unchanged=(result.text == text),
                 trace_id=trace.trace_id,
                 provider=trace.provider,
+                engine_kind=trace.engine_kind,
             )
             self._record_history(entry)
             return result
         except Exception as exc:
-            friendly = format_provider_error(provider_id, exc)
+            desc = classify_exception(exc, provider=provider_id)
+            friendly = (
+                format_catalog_error(exc, provider=provider_id, include_code=True)
+                if isinstance(exc, TuxCatalogError)
+                else format_provider_error(provider_id, exc)
+            )
             trace.outcome = "error"
+            trace.error_code = desc.code
             trace.error_type = type(exc).__name__
             trace.error_message = str(exc)[:500]
             trace.error_friendly = friendly
             trace.error_traceback = traceback.format_exc(limit=8)
+            if isinstance(exc, TuxCatalogError) and exc.attempts:
+                trace.attempts = list(exc.attempts)
             self._finalize_trace(trace, t_start)
             raise
 

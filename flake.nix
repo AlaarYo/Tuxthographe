@@ -1,5 +1,5 @@
 {
-  description = "Tuxthographe v0.4.0 — Correcteur et reformulateur IA multi-OS (Linux/NixOS + Claude / Gemini / OpenAI-compat)";
+  description = "Tuxthographe v0.5.0 — Correcteur et reformulateur IA multi-OS (Linux/NixOS + Claude / Gemini / OpenAI-compat / IA locale)";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -21,9 +21,13 @@
             ps.pystray
             ps.pillow
             ps.requests
+            ps.httpx
+            ps.cryptography
             ps.pygobject3
             ps.xlib
           ]
+          ++ lib.optionals (ps ? h2) [ ps.h2 ]
+          ++ lib.optionals (ps ? segno) [ ps.segno ]
           ++ lib.optionals (ps ? google-genai) [ ps.google-genai ]
         );
 
@@ -53,7 +57,7 @@
 
           tuxthographe = pkgs.stdenv.mkDerivation {
             pname = "tuxthographe";
-            version = "0.4.0";
+            version = "0.5.0";
             src = ./.;
 
             nativeBuildInputs = [ pkgs.makeWrapper ];
@@ -67,7 +71,7 @@
                 $out/share/icons/hicolor/scalable/apps \
                 $out/share/icons/hicolor/256x256/apps
 
-              cp -r main.py tuxthographe assets $out/share/tuxthographe/
+              cp -r main.py models_manifest.json CREDITS.md docs tuxthographe assets $out/share/tuxthographe/
 
               # Icônes Tux Professeur
               cp assets/tux_professor.svg $out/share/icons/hicolor/scalable/apps/tuxthographe.svg

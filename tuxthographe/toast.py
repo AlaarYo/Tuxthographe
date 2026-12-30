@@ -7,7 +7,7 @@ import sys
 import tkinter as tk
 from ctypes import wintypes
 
-from tuxthographe.theme import DARK_PALETTE, ThemePalette
+from tuxthographe.theme import LIGHT_PALETTE, ThemePalette
 
 GWL_EXSTYLE = -20
 WS_EX_TRANSPARENT = 0x00000020
@@ -126,14 +126,6 @@ class StatusToast:
         "error": "✕",
     }
 
-    COLORS = {
-        "working": ("#93C5FD", "#172554", "#3B82F6"),
-        "success": ("#4ADE80", "#0F291A", "#22C55E"),
-        "info": ("#CBD5E1", "#1C2026", "#475569"),
-        "warning": ("#FCD34D", "#332205", "#D97706"),
-        "error": ("#FCA5A5", "#3A1216", "#DC2626"),
-    }
-
     def __init__(
         self,
         master: tk.Misc,
@@ -143,7 +135,7 @@ class StatusToast:
     ) -> None:
         self._master = master
         self._after_id: str | None = None
-        self._palette: ThemePalette = palette or DARK_PALETTE
+        self._palette: ThemePalette = palette or LIGHT_PALETTE
         self._ui_scale = max(0.85, min(1.5, float(ui_scale)))
         self._duration_scale = max(0.75, min(3.0, float(duration_scale)))
         self._win = tk.Toplevel(master)
@@ -220,6 +212,11 @@ class StatusToast:
             pass
 
     def show(self, message: str, kind: str = "info", duration_ms: int | None = None) -> None:
+        try:
+            if not self._win.winfo_exists():
+                return
+        except Exception:
+            return
         if self._after_id is not None:
             try:
                 self._master.after_cancel(self._after_id)

@@ -40,10 +40,12 @@ def _play_sync(kind: str) -> None:
             return
         sound_id = _LINUX_SOUND_IDS.get(kind, "dialog-information")
         try:
-            subprocess.Popen(
+            subprocess.run(
                 [player, "-i", sound_id],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
             )
         except Exception:
             pass

@@ -1,0 +1,35 @@
+{
+  "description": "Vecteur de test interopérable Python <-> Kotlin pour QR Tuxthographe v0.5 (fausses clés uniquement).",
+  "scheme": "TUX1",
+  "cipher": "AES-256-GCM",
+  "kdf": "PBKDF2-HMAC-SHA256",
+  "iterations": 300000,
+  "salt_len": 16,
+  "nonce_len": 12,
+  "tag_len": 16,
+  "aad_prefix": "TUX1",
+  "flags": {
+    "0": "raw_utf8_json",
+    "1": "zlib_compressed_utf8_json"
+  },
+  "frame_layout": "base64url_nopad(flags[1] || salt[16] || nonce[12] || ciphertext || gcm_tag[16])",
+  "pin": "482915",
+  "salt_hex": "00112233445566778899aabbccddeeff",
+  "nonce_hex": "102030405060708090a0b0c0",
+  "qr_string": "TUX1:AQARIjNEVWZ3iJmqu8zd7v8QIDBAUGBwgJCgsMCJ4VGHsCw2z58hWjykt9LNfBvkJQ2mWNKMckZICg0itZZ5JECFrTfpH5eqcK2rqNvE9trGaAjooLi2Jar6E5Jg8BeuP1UxcoA6fJIkrKI1yToTlZ99KUDwoCkESr7zTaiJELwh-cfQvJwn3hc",
+  "expected": {
+    "active_provider": "gemini",
+    "provider_api_key_pools": {
+      "gemini": [
+        "FAKE_GEMINI_INTEROP_KEY_01"
+      ],
+      "claude": [
+        "FAKE_CLAUDE_INTEROP_KEY_02"
+      ],
+      "openai_compatible": [
+        "FAKE_OPENAI_INTEROP_KEY_03"
+      ]
+    },
+    "openai_base_url": "https://api.openai.com/v1"
+  }
+}

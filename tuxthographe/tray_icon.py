@@ -30,6 +30,7 @@ class TrayManager:
         self._test_mode = bool(test_mode)
         self._on_before_feedback = on_before_feedback
         self._state = "paused" if is_paused() else "ready"
+        self._engine_label = ""
         self._icon = None
         self.started = False
         self.start_error = ""
@@ -43,13 +44,23 @@ class TrayManager:
     def _default_tooltip(self, state: str) -> str:
         mode_tag = " [TEST]" if self._test_mode else ""
         hint = " — Clic gauche : retour" if self._test_mode else ""
+        eng_suffix = f" · {self._engine_label}" if self._engine_label and state != "paused" else ""
         labels = {
-            "ready": f"Tuxthographe{mode_tag} — Prêt{hint}",
-            "busy": f"Tuxthographe{mode_tag} — Traitement en cours…",
-            "paused": f"Tuxthographe{mode_tag} — En pause{hint}",
-            "error": f"Tuxthographe{mode_tag} — Erreur{hint}",
+            "ready": f"Tuxthographe{mode_tag} — ✓ Prêt{eng_suffix}{hint}",
+            "busy": f"Tuxthographe{mode_tag} — … Traitement en cours…{eng_suffix}",
+            "paused": f"Tuxthographe{mode_tag} — ⏸ En pause{hint}",
+            "error": f"Tuxthographe{mode_tag} — ✕ Erreur{eng_suffix}{hint}",
         }
         return labels.get(state, f"Tuxthographe{mode_tag}")
+
+    def set_engine_label(self, label: str) -> None:
+        self._engine_label = (label or "").strip()
+        if self._icon is None:
+            return
+        try:
+            self._icon.title = self._default_tooltip(self._state)
+        except Exception:
+            pass
 
     def _build_menu(self):
         if pystray is None:

@@ -36,6 +36,8 @@ _SENSITIVE_KEY_TOKENS = (
     "api_key",
     "apikey",
     "provider_api_keys",
+    "provider_api_key_pools",
+    "api_key_pool",
     "x-api-key",
     "authorization",
     "secret",
@@ -47,8 +49,12 @@ _SECRET_TEXT_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"\bsk-ant-[A-Za-z0-9_\-]{8,}\b"),
     re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b"),
     re.compile(r"\bAIza[0-9A-Za-z_\-]{20,}\b"),
+    re.compile(r"\bgsk_[0-9A-Za-z_\-]{16,}\b"),
     re.compile(r"\bAQ\.[0-9A-Za-z_\-]{16,}\b"),
+    re.compile(r"\bghp_[0-9A-Za-z]{20,}\b"),
+    re.compile(r"\bgithub_pat_[0-9A-Za-z_]{20,}\b"),
     re.compile(r"\bdpapi:[A-Za-z0-9+/=]{12,}"),
+    re.compile(r"Bearer\s+[A-Za-z0-9._\-]{12,}", re.IGNORECASE),
 ]
 
 _MAX_PERSISTED_TRACES = 500
@@ -80,10 +86,17 @@ def sanitize_secrets(data: Any, extra_secrets: Iterable[str] = ()) -> Any:
             key_low = str(k).lower()
             if any(tok in key_low for tok in _SENSITIVE_KEY_TOKENS):
                 if isinstance(v, dict):
-                    cleaned[str(k)] = {
-                        sub_k: ("[CONFIGURÉE]" if sub_v else "")
-                        for sub_k, sub_v in v.items()
-                    }
+                    sanitized_dict: dict[str, Any] = {}
+                    for sub_k, sub_v in v.items():
+                        if isinstance(sub_v, (list, tuple)):
+                            sanitized_dict[str(sub_k)] = [
+                                "[CONFIGURÉE]" if item else "" for item in sub_v
+                            ]
+                        else:
+                            sanitized_dict[str(sub_k)] = "[CONFIGURÉE]" if sub_v else ""
+                    cleaned[str(k)] = sanitized_dict
+                elif isinstance(v, (list, tuple)):
+                    cleaned[str(k)] = ["[MASQUÉ]" if item else "" for item in v]
                 elif v:
                     cleaned[str(k)] = "[MASQUÉ]"
                 else:
@@ -172,10 +185,16 @@ class OperationTrace:
     # Résultat & erreurs
     outcome: str = "started"  # success | unchanged | clipboard_fallback | pasted_on_return | aborted | error | cancelled
     toast_message: str = ""
+    error_code: str = ""
     error_type: str = ""
     error_message: str = ""
     error_friendly: str = ""
     error_traceback: str = ""
+    ttft_ms: int = 0
+    key_index: int = -1
+    routing_decision: str = ""
+    attempts: list[dict[str, Any]] = field(default_factory=list)
+    engine_kind: str = ""
 
     def __post_init__(self) -> None:
         if not self.timestamp_iso or not self.local_time:
@@ -481,6 +500,7 @@ class TelemetryManager:
         config: AppConfig,
         ops_module: object = None,
         hotkey_errors: Optional[list[str]] = None,
+        local_ai_manager: Any = None,
     ) -> dict[str, Any]:
         """Rassemble les infos système/config 100 % sanitisées pour le rapport debug."""
         plat_info: dict[str, Any] = {}
@@ -503,10 +523,32 @@ class TelemetryManager:
             pid: bool(config.get_stored_api_key(pid))
             for pid in ("gemini", "claude", "openai_compatible")
         }
+        stored_key_counts = {
+            pid: len(config.get_stored_api_keys(pid))
+            if hasattr(config, "get_stored_api_keys")
+            else (1 if config.get_stored_api_key(pid) else 0)
+            for pid in ("gemini", "claude", "openai_compatible")
+        }
+
+        try:
+            from tuxthographe.core.bug_reporter import resolve_worker_url
+
+            bug_report_worker_configured = bool(resolve_worker_url(config))
+        except Exception:
+            bug_report_worker_configured = bool(
+                str(getattr(config, "bug_report_worker_url", "") or "").strip()
+                or os.environ.get("TUXTHOGRAPHE_REPORTS_URL", "").strip()
+            )
 
         cfg_summary = {
             "active_provider": config.active_provider,
             "openai_base_url": config.openai_base_url,
+            "ttft_timeout_s": getattr(config, "ttft_timeout_s", 4.0),
+            "routing_policy": getattr(config, "routing_policy", "auto"),
+            "auto_provider_fallback": bool(getattr(config, "auto_provider_fallback", True)),
+            "privacy_blacklist_enabled": bool(getattr(config, "privacy_blacklist_enabled", True)),
+            "privacy_blacklist_count": len(getattr(config, "privacy_blacklist_apps", ()))
+            + len(getattr(config, "privacy_blacklist_keywords", ())),
             "test_mode": config.test_mode,
             "feedback_hotkey": config.feedback_hotkey,
             "fast_mode": {
@@ -540,7 +582,30 @@ class TelemetryManager:
             "sound_feedback": config.sound_feedback,
             "accessible_diff_markers": config.accessible_diff_markers,
             "reduced_motion": config.reduced_motion,
+            "natural_style_enabled": bool(getattr(config, "natural_style_enabled", True)),
+            "surgical_patch_enabled": bool(getattr(config, "surgical_patch_enabled", True)),
+            "surgical_patch_min_chars": int(getattr(config, "surgical_patch_min_chars", 200)),
+            "style_footprint_enabled": bool(getattr(config, "style_footprint_enabled", False)),
+            "style_footprint_scope": str(getattr(config, "style_footprint_scope", "per_profile")),
+            "style_footprint_count": (
+                len(getattr(config, "style_footprint_examples", ()))
+                + sum(len(v) for v in (getattr(config, "style_footprint_by_profile", {}) or {}).values())
+            ),
+            "local_tier_override": str(getattr(config, "local_tier_override", "auto")),
+            "local_selected_model_id": str(getattr(config, "local_selected_model_id", "")),
+            "local_idle_unload_s": int(getattr(config, "local_idle_unload_s", 300)),
+            "local_grammalecte_enabled": bool(getattr(config, "local_grammalecte_enabled", True)),
+            "battery_saver_enabled": bool(getattr(config, "battery_saver_enabled", True)),
+            "battery_saver_os_only": bool(getattr(config, "battery_saver_os_only", True)),
+            "battery_saver_threshold_pct": int(getattr(config, "battery_saver_threshold_pct", 20)),
+            "battery_saver_fallback": str(getattr(config, "battery_saver_fallback", "cloud")),
+            "allow_metered_downloads": bool(getattr(config, "allow_metered_downloads", False)),
+            "auto_check_updates": bool(getattr(config, "auto_check_updates", True)),
+            "update_check_interval_hours": int(getattr(config, "update_check_interval_hours", 0)),
+            "include_prerelease_updates": bool(getattr(config, "include_prerelease_updates", False)),
+            "bug_report_worker_configured": bug_report_worker_configured,
             "stored_api_keys_present": stored_keys,
+            "stored_key_counts": stored_key_counts,
             "env_api_keys_present": env_keys,
             "profiles": [
                 {"id": p.id, "label": p.label, "keywords_count": len(p.keywords)}
@@ -549,12 +614,50 @@ class TelemetryManager:
             "personal_dictionary_count": len(config.personal_dictionary),
         }
 
+        hw_info: dict[str, Any] = {}
+        try:
+            from tuxthographe.core.hardware_probe import probe_hardware
+
+            models_dir = config.get_models_dir() if hasattr(config, "get_models_dir") else None
+            hw_info = probe_hardware(
+                models_dir=models_dir,
+                tier_override=str(getattr(config, "local_tier_override", "auto")),
+            ).to_dict()
+        except Exception as exc:
+            hw_info = {"error": str(exc)[:160]}
+
+        net_info: dict[str, Any] = {}
+        try:
+            from tuxthographe.core.network_probe import probe_network
+
+            net_info = probe_network().to_dict()
+        except Exception as exc:
+            net_info = {"error": str(exc)[:160]}
+
+        local_ai_info: dict[str, Any] = {}
+        try:
+            if local_ai_manager is not None:
+                local_ai_info = local_ai_manager.get_status_snapshot()
+            else:
+                from tuxthographe.core.local_runtime import get_local_ai_status_snapshot
+
+                models_dir = config.get_models_dir() if hasattr(config, "get_models_dir") else Path.home() / ".local" / "share" / "tuxthographe" / "models"
+                local_ai_info = get_local_ai_status_snapshot(
+                    models_dir=models_dir,
+                    selected_model_id=str(getattr(config, "local_selected_model_id", "")),
+                )
+        except Exception as exc:
+            local_ai_info = {"error": str(exc)[:160]}
+
         return sanitize_secrets(
             {
                 "app_version": __version__,
                 "generated_at": _now_iso_and_local()[1],
                 "python_version": sys.version.split()[0],
                 "platform": plat_info,
+                "hardware": hw_info,
+                "network": net_info,
+                "local_ai": local_ai_info,
                 "config": cfg_summary,
                 "hotkey_errors": list(hotkey_errors or []),
             },
@@ -725,9 +828,14 @@ class TelemetryManager:
                             f"paste_ok=`{lt.get('paste_ok')}`, zero_sel=`{lt.get('zero_selection_used')}`, "
                             f"win_changed=`{lt.get('window_changed')}`, tab_changed=`{lt.get('tab_changed')}`"
                         )
-                    if lt.get("error_friendly") or lt.get("error_message"):
+                    if lt.get("error_friendly") or lt.get("error_message") or lt.get("error_code"):
+                        code_prefix = f"[{lt.get('error_code')}] " if lt.get("error_code") else ""
                         lines.append(
-                            f"- **Erreur :** `{lt.get('error_type', '')}` — {lt.get('error_friendly') or lt.get('error_message')}"
+                            f"- **Erreur :** `{code_prefix}{lt.get('error_type', '')}` — {lt.get('error_friendly') or lt.get('error_message')}"
+                        )
+                    if lt.get("attempts"):
+                        lines.append(
+                            f"- **Tentatives de routage :** `{json.dumps(lt.get('attempts'), ensure_ascii=False)}`"
                         )
                     if fb.include_texts and (lt.get("original_text") or lt.get("corrected_text")):
                         orig = str(lt.get("original_text") or "")
@@ -848,7 +956,8 @@ class TelemetryManager:
     def generate_json_bundle(self, env_snapshot: dict[str, Any]) -> dict[str, Any]:
         """Génère le bundle JSON structuré complet et sanitisé."""
         with self._lock:
-            traces = [t.to_dict(include_texts=True) for t in self._traces]
+            raw_traces = list(self._traces)
+            traces = [t.to_dict(include_texts=True) for t in raw_traces]
             feedbacks = [f.to_dict() for f in self._feedbacks]
         secrets = self._get_extra_secrets()
         return sanitize_secrets(
@@ -856,7 +965,7 @@ class TelemetryManager:
                 "schema_version": "1.0",
                 "environment": env_snapshot,
                 "stats": self.get_summary_stats(),
-                "app_summary": self._build_app_matrix(list(self._traces)),
+                "app_summary": self._build_app_matrix(raw_traces),
                 "feedbacks": feedbacks,
                 "traces": traces,
                 "log_tail": self._read_log_tail(120),

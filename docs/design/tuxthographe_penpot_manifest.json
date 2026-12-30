@@ -1,0 +1,547 @@
+{
+  "file": {
+    "name": "TuxThographe",
+    "id": "f58314f6-2d68-802a-8009-2bb7d954e0bf",
+    "revn": 81,
+    "workspace_url": "https://design.penpot.app/?screen=workspace&team-id=f58314f6-2d68-802a-8009-2bb786fa9b54&file-id=f58314f6-2d68-802a-8009-2bb7d954e0bf",
+    "saved_version_label": "v0.5.0 — Clair 2000s"
+  },
+  "theme_tokens": {
+    "default_mode": "light",
+    "light": {
+      "label": "Clair (2000s)",
+      "window_bg": "#E3E1DB",
+      "sidebar_bg": "#ECEAE4",
+      "surface": "#ECEAE4",
+      "surface_alt": "#E3E1DB",
+      "surface_hover": "#DDD9D0",
+      "input_bg": "#FFFFFF",
+      "border": "#85837C",
+      "border_strong": "#4A4843",
+      "text_primary": "#111111",
+      "text_secondary": "#33322E",
+      "text_muted": "#4E4D48",
+      "text_on_accent": "#FFFFFF",
+      "accent": "#1F4E9E",
+      "accent_hover": "#163B78",
+      "accent_subtle": "#DCE6F7",
+      "accent_text": "#1F4E9E",
+      "btn_secondary_bg": "#E8E6E0",
+      "btn_secondary_hover": "#DCD9D0",
+      "btn_secondary_text": "#111111",
+      "nav_active_bg": "#DCE6F7",
+      "nav_active_text": "#123166",
+      "nav_inactive_text": "#2B2A27",
+      "nav_hover_bg": "#DFDDD6",
+      "success_text": "#166534",
+      "success_bg": "#DCFCE7",
+      "warning_text": "#92400E",
+      "warning_bg": "#FEF3C7",
+      "danger_text": "#A62639",
+      "danger_bg": "#FEE2E2",
+      "danger_btn_bg": "#A62639",
+      "danger_btn_hover": "#881D2D",
+      "danger_btn_text": "#FFFFFF",
+      "diff_del_bg": "#FEE2E2",
+      "diff_del_fg": "#991B1B",
+      "diff_ins_bg": "#DCFCE7",
+      "diff_ins_fg": "#14532D",
+      "diff_eq_fg": "#111111",
+      "badge_cloud_bg": "#DCE6F7",
+      "badge_cloud_fg": "#123166",
+      "badge_local_bg": "#DCFCE7",
+      "badge_local_fg": "#14532D",
+      "badge_classic_bg": "#FEF3C7",
+      "badge_classic_fg": "#78350F",
+      "badge_offline_bg": "#DCD9D0",
+      "badge_offline_fg": "#1E293B",
+      "focus_ring": "#1F4E9E",
+      "crimson_ribbon": "#A62639"
+    },
+    "dark": {
+      "label": "Sombre",
+      "window_bg": "#16171A",
+      "sidebar_bg": "#1C1E22",
+      "surface": "#23262B",
+      "surface_alt": "#18191C",
+      "surface_hover": "#2A2E35",
+      "input_bg": "#101114",
+      "border": "#343842",
+      "border_strong": "#454A57",
+      "text_primary": "#F3F4F6",
+      "text_secondary": "#C6CAD4",
+      "text_muted": "#969BA8",
+      "text_on_accent": "#FFFFFF",
+      "accent": "#2E67CE",
+      "accent_hover": "#2658B3",
+      "accent_subtle": "#192742",
+      "accent_text": "#7FAEF8",
+      "btn_secondary_bg": "#2A2E35",
+      "btn_secondary_hover": "#363B45",
+      "btn_secondary_text": "#F3F4F6",
+      "nav_active_bg": "#192742",
+      "nav_active_text": "#F3F4F6",
+      "nav_inactive_text": "#C6CAD4",
+      "nav_hover_bg": "#23262B",
+      "success_text": "#34D399",
+      "success_bg": "#0F291E",
+      "warning_text": "#FBBF24",
+      "warning_bg": "#2D210B",
+      "danger_text": "#FDA4AF",
+      "danger_bg": "#3A161C",
+      "danger_btn_bg": "#B91C1C",
+      "danger_btn_hover": "#991B1B",
+      "danger_btn_text": "#FFFFFF",
+      "diff_del_bg": "#3A161C",
+      "diff_del_fg": "#FDA4AF",
+      "diff_ins_bg": "#102E20",
+      "diff_ins_fg": "#86EFAC",
+      "diff_eq_fg": "#F3F4F6",
+      "badge_cloud_bg": "#192742",
+      "badge_cloud_fg": "#BFDBFE",
+      "badge_local_bg": "#0F291E",
+      "badge_local_fg": "#86EFAC",
+      "badge_classic_bg": "#2D210B",
+      "badge_classic_fg": "#FDE68A",
+      "badge_offline_bg": "#2A2E35",
+      "badge_offline_fg": "#E5E7EB",
+      "focus_ring": "#7FAEF8"
+    }
+  },
+  "pages": [
+    {
+      "id": "f58314f6-2d68-802a-8009-2bb7d954e0c0",
+      "name": "01 · Design System & Composants",
+      "url": "https://design.penpot.app/?screen=workspace&team-id=f58314f6-2d68-802a-8009-2bb786fa9b54&file-id=f58314f6-2d68-802a-8009-2bb7d954e0bf&page-id=f58314f6-2d68-802a-8009-2bb7d954e0c0",
+      "boards": [
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbca1559d57",
+          "name": "Design System — DARK_PALETTE",
+          "type": "board",
+          "x": 0,
+          "y": 0,
+          "width": 540,
+          "height": 1055,
+          "fill": "#16171A",
+          "childCount": 5
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbca470b33f",
+          "name": "Design System — LIGHT_PALETTE",
+          "type": "board",
+          "x": 600,
+          "y": 0,
+          "width": 540,
+          "height": 1055,
+          "fill": "#E3E1DB",
+          "childCount": 5
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbca7a2c755",
+          "name": "Composants UI & Toasts (v0.5.0)",
+          "type": "board",
+          "x": 1200,
+          "y": 0,
+          "width": 620,
+          "height": 925,
+          "fill": "#E3E1DB",
+          "childCount": 5
+        }
+      ]
+    },
+    {
+      "id": "4846c99d-2a29-8036-8009-2bbd3c96b9a5",
+      "name": "02 · Desktop Mode Simple (4 vues)",
+      "url": "https://design.penpot.app/?screen=workspace&team-id=f58314f6-2d68-802a-8009-2bb786fa9b54&file-id=f58314f6-2d68-802a-8009-2bb7d954e0bf&page-id=4846c99d-2a29-8036-8009-2bbd3c96b9a5",
+      "boards": [
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbd3d49a6c1",
+          "name": "01 · Accueil (Mode Simple)",
+          "type": "board",
+          "x": 0,
+          "y": 0,
+          "width": 980,
+          "height": 720,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbda321fbf7",
+          "name": "02 · Moteur & Clés (Mode Simple)",
+          "type": "board",
+          "x": 1060,
+          "y": 0,
+          "width": 980,
+          "height": 990,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbdbbf01032",
+          "name": "03 · Historique (Mode Simple)",
+          "type": "board",
+          "x": 0,
+          "y": 1080,
+          "width": 980,
+          "height": 720,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbdd523cfea",
+          "name": "04 · Réglages (Mode Simple)",
+          "type": "board",
+          "x": 1060,
+          "y": 1080,
+          "width": 980,
+          "height": 1170,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        }
+      ]
+    },
+    {
+      "id": "4846c99d-2a29-8036-8009-2bbe06dc109a",
+      "name": "03 · Desktop Mode Avancé (3 vues)",
+      "url": "https://design.penpot.app/?screen=workspace&team-id=f58314f6-2d68-802a-8009-2bb786fa9b54&file-id=f58314f6-2d68-802a-8009-2bb7d954e0bf&page-id=4846c99d-2a29-8036-8009-2bbe06dc109a",
+      "boards": [
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbe06f2d87c",
+          "name": "05 · Modes & Prompts (Avancé)",
+          "type": "board",
+          "x": 0,
+          "y": 0,
+          "width": 980,
+          "height": 790,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbe559e8e5c",
+          "name": "06 · Contextes & Profils (Avancé)",
+          "type": "board",
+          "x": 1060,
+          "y": 0,
+          "width": 980,
+          "height": 820,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbe7b4c2644",
+          "name": "07 · Diagnostic & Traces (Avancé)",
+          "type": "board",
+          "x": 2120,
+          "y": 0,
+          "width": 980,
+          "height": 720,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        }
+      ]
+    },
+    {
+      "id": "4846c99d-2a29-8036-8009-2bbe8e28e344",
+      "name": "04 · Tutoriel 4 étapes (Wizard)",
+      "url": "https://design.penpot.app/?screen=workspace&team-id=f58314f6-2d68-802a-8009-2bb786fa9b54&file-id=f58314f6-2d68-802a-8009-2bb7d954e0bf&page-id=4846c99d-2a29-8036-8009-2bbe8e28e344",
+      "boards": [
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbe9ea6e913",
+          "name": "Wizard — Étape 1 · 4 · Bienvenue",
+          "type": "board",
+          "x": 0,
+          "y": 0,
+          "width": 740,
+          "height": 620,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbe9f93e42e",
+          "name": "Wizard — Étape 2 · 4 · Clé API",
+          "type": "board",
+          "x": 820,
+          "y": 0,
+          "width": 740,
+          "height": 620,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbee96d9fd9",
+          "name": "Wizard — Étape 3 · 4 · Raccourcis",
+          "type": "board",
+          "x": 0,
+          "y": 700,
+          "width": 740,
+          "height": 620,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bbefdfbf836",
+          "name": "Wizard — Étape 4 · 4 · Essai en direct",
+          "type": "board",
+          "x": 820,
+          "y": 700,
+          "width": 740,
+          "height": 620,
+          "fill": "#E3E1DB",
+          "childCount": 3
+        }
+      ]
+    },
+    {
+      "id": "4846c99d-2a29-8036-8009-2bc6714da4da",
+      "name": "05 · DA v0.5 Clarté & Douceur (PC + Android)",
+      "url": "https://design.penpot.app/?screen=workspace&team-id=f58314f6-2d68-802a-8009-2bb786fa9b54&file-id=f58314f6-2d68-802a-8009-2bb7d954e0bf&page-id=4846c99d-2a29-8036-8009-2bc6714da4da",
+      "boards": [
+        {
+          "id": "4846c99d-2a29-8036-8009-2bcaa33dafd1",
+          "name": "PC · 01 Accueil (Rétro-Mécanique 2000s)",
+          "type": "board",
+          "x": 0,
+          "y": 0,
+          "width": 980,
+          "height": 690,
+          "fill": "#16171A",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bcaa78b6a88",
+          "name": "Android · App + Clavier (Teenage Engineering)",
+          "type": "board",
+          "x": 1040,
+          "y": 0,
+          "width": 390,
+          "height": 844,
+          "fill": "#16171A",
+          "childCount": 4
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bcdc66ceeca",
+          "name": "PC · 01 Accueil (Authentique 2000s · Clair)",
+          "type": "board",
+          "x": 0,
+          "y": 920,
+          "width": 980,
+          "height": 690,
+          "fill": "#E3E1DB",
+          "childCount": 6
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bcdc959df78",
+          "name": "Android · App + Clavier (2000s × TE · Clair)",
+          "type": "board",
+          "x": 1040,
+          "y": 920,
+          "width": 390,
+          "height": 844,
+          "fill": "#E3E1DB",
+          "childCount": 4
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd00eebc63e",
+          "name": "Clavier · 1. Google (Gboard)",
+          "type": "board",
+          "x": 0,
+          "y": 1820,
+          "width": 380,
+          "height": 280,
+          "fill": "#F6F7F9",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd01198f465",
+          "name": "Clavier · 2. Teenage Engineering",
+          "type": "board",
+          "x": 410,
+          "y": 1820,
+          "width": 380,
+          "height": 280,
+          "fill": "#EAECEF",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd0146bf511",
+          "name": "Clavier · 3. Classique 2000s (Rétro)",
+          "type": "board",
+          "x": 820,
+          "y": 1820,
+          "width": 380,
+          "height": 280,
+          "fill": "#E3E1DB",
+          "childCount": 2
+        }
+      ]
+    },
+    {
+      "id": "4846c99d-2a29-8036-8009-2bd132cb647a",
+      "name": "06 · Claviers Android (7 styles)",
+      "url": "https://design.penpot.app/?screen=workspace&team-id=f58314f6-2d68-802a-8009-2bb786fa9b54&file-id=f58314f6-2d68-802a-8009-2bb7d954e0bf&page-id=4846c99d-2a29-8036-8009-2bd132cb647a",
+      "boards": [
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd133530c2e",
+          "name": "1 · Google Pixel (Gboard Amélioré)",
+          "type": "board",
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 288,
+          "fill": "#F6F7F9",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd135362741",
+          "name": "2 · Apple iOS (Minimaliste Pur)",
+          "type": "board",
+          "x": 420,
+          "y": 0,
+          "width": 390,
+          "height": 288,
+          "fill": "#F2F2F7",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd1371d2fc9",
+          "name": "3 · Teenage Engineering (OP-1)",
+          "type": "board",
+          "x": 840,
+          "y": 0,
+          "width": 390,
+          "height": 280,
+          "fill": "#EAECEF",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd1393cee78",
+          "name": "4 · Classique 2000s (Rétro Bureau)",
+          "type": "board",
+          "x": 1260,
+          "y": 0,
+          "width": 390,
+          "height": 280,
+          "fill": "#E3E1DB",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd15695bd1a",
+          "name": "5 · Machine à écrire (Olivetti)",
+          "type": "board",
+          "x": 0,
+          "y": 430,
+          "width": 390,
+          "height": 280,
+          "fill": "#F6F3EB",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd15961d841",
+          "name": "6 · Terminal OLED (Nuit)",
+          "type": "board",
+          "x": 420,
+          "y": 430,
+          "width": 390,
+          "height": 280,
+          "fill": "#090A0C",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd15c472c82",
+          "name": "7 · Grand Confort / Zen (Proches)",
+          "type": "board",
+          "x": 840,
+          "y": 430,
+          "width": 390,
+          "height": 310,
+          "fill": "#FFFFFF",
+          "childCount": 2
+        }
+      ]
+    },
+    {
+      "id": "4846c99d-2a29-8036-8009-2bd19c28e1b9",
+      "name": "07 · Claviers Minimalistes (7 styles · Clair)",
+      "url": "https://design.penpot.app/?screen=workspace&team-id=f58314f6-2d68-802a-8009-2bb786fa9b54&file-id=f58314f6-2d68-802a-8009-2bb7d954e0bf&page-id=4846c99d-2a29-8036-8009-2bd19c28e1b9",
+      "boards": [
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd23db50ab6",
+          "name": "1 · Google Pixel (Barre Minimaliste)",
+          "type": "board",
+          "x": 0,
+          "y": 0,
+          "width": 390,
+          "height": 118,
+          "fill": "#F8F9FB",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd23e441a0d",
+          "name": "2 · Apple iOS (Barre Minimaliste)",
+          "type": "board",
+          "x": 420,
+          "y": 0,
+          "width": 390,
+          "height": 118,
+          "fill": "#F5F5F7",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd23eb33e59",
+          "name": "3 · Teenage Engineering (Barre Minimaliste)",
+          "type": "board",
+          "x": 840,
+          "y": 0,
+          "width": 390,
+          "height": 118,
+          "fill": "#EFEFEF",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd23f2b3588",
+          "name": "4 · Classique 2000s (Barre Minimaliste)",
+          "type": "board",
+          "x": 0,
+          "y": 175,
+          "width": 390,
+          "height": 118,
+          "fill": "#E8E6E0",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd23fabd93a",
+          "name": "5 · Machine à écrire (Barre Minimaliste)",
+          "type": "board",
+          "x": 420,
+          "y": 175,
+          "width": 390,
+          "height": 118,
+          "fill": "#F8F6F0",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd24027e4ee",
+          "name": "6 · Terminal E-Ink (Barre Minimaliste)",
+          "type": "board",
+          "x": 840,
+          "y": 175,
+          "width": 390,
+          "height": 118,
+          "fill": "#FAFAFA",
+          "childCount": 2
+        },
+        {
+          "id": "4846c99d-2a29-8036-8009-2bd240a03f0d",
+          "name": "7 · Grand Confort / Zen (Barre Minimaliste)",
+          "type": "board",
+          "x": 0,
+          "y": 350,
+          "width": 390,
+          "height": 119,
+          "fill": "#FFFFFF",
+          "childCount": 2
+        }
+      ]
+    }
+  ]
+}

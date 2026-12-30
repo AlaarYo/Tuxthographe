@@ -61,4 +61,39 @@ class AppConfigTest {
         assertTrue(imported.config.profiles.any { it.id == "ai_prompt" })
         assertEquals(AppDefaults.DEFAULT_FAST_PROMPT, imported.config.fastMode.systemPrompt)
     }
+
+    @Test
+    fun palier6AffinageDefaultsAndFullKeyboardMigration() {
+        val def = AppConfig()
+        assertEquals(0L, def.imeAutoReturnDelayMs)
+        assertEquals(AppConfig.THEME_LIGHT, def.themeMode)
+        assertEquals(AppConfig.LAYOUT_AZERTY, def.keyboardLayout)
+        assertFalse(def.isFullKeyboardMode())
+
+        val legacyJson = """{"android":{"usage_mode":"full_keyboard_future","keyboard_layout":"qwerty"}}"""
+        val migrated = AppConfig.fromJson(legacyJson)
+        assertEquals(AppConfig.USAGE_MODE_FULL_KEYBOARD, migrated.androidUsageMode)
+        assertTrue(migrated.isFullKeyboardMode())
+        assertEquals(AppConfig.LAYOUT_QWERTY, migrated.keyboardLayout)
+        assertEquals("gboard", migrated.keyboardStyle)
+
+        val styledJson = """{"theme_mode":"invalid","android":{"keyboard_style":"terminal_oled"}}"""
+        val styled = AppConfig.fromJson(styledJson)
+        assertEquals(AppConfig.THEME_LIGHT, styled.themeMode)
+        assertEquals("terminal_oled", styled.keyboardStyle)
+    }
+
+    @Test
+    fun openAiCompatPresetsAndGroqKeyAutoConfig() {
+        val mistral = AppConfig().applyOpenAiCompatPreset("mistral", forceModels = true)
+        assertEquals("openai_compatible", mistral.activeProvider)
+        assertEquals("https://api.mistral.ai/v1", mistral.openaiBaseUrl)
+        assertEquals("mistral-small-latest", mistral.fastMode.model)
+
+        val groq = AppConfig().applyProviderDefaults("openai_compatible", rawKey = "gsk_1234567890abcdef")
+        assertEquals("openai_compatible", groq.activeProvider)
+        assertEquals("https://api.groq.com/openai/v1", groq.openaiBaseUrl)
+        assertEquals("llama-3.1-8b-instant", groq.fastMode.model)
+        assertEquals("llama-3.3-70b-versatile", groq.reformulateMode.model)
+    }
 }

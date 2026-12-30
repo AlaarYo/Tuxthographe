@@ -4,9 +4,9 @@
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:layout_marginBottom="10dp"
-    app:cardBackgroundColor="@color/tux_slate_850"
-    app:cardCornerRadius="16dp"
-    app:strokeColor="@color/tux_slate_700"
+    app:cardBackgroundColor="?attr/colorSurface"
+    app:cardCornerRadius="6dp"
+    app:strokeColor="?attr/colorOutline"
     app:strokeWidth="1dp">
 
     <LinearLayout
@@ -27,7 +27,7 @@
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
                 android:text="Profil"
-                android:textColor="@color/tux_text_primary"
+                android:textColor="?attr/colorOnSurface"
                 android:textSize="14sp"
                 android:textStyle="bold" />
 
@@ -36,11 +36,12 @@
                 style="@style/Widget.Material3.Button.TextButton"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:contentDescription="Supprimer ce profil"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minHeight="48dp"
                 android:text="Supprimer"
-                android:textColor="@color/tux_rose_400"
+                android:textColor="?attr/tuxStatusError"
                 android:textSize="12sp" />
         </LinearLayout>
 

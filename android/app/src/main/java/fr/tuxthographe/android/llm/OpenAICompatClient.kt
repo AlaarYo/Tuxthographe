@@ -4,6 +4,7 @@ import fr.tuxthographe.android.core.AppConfig
 import fr.tuxthographe.android.core.CorrectionResult
 import fr.tuxthographe.android.core.LlmCommon
 import fr.tuxthographe.android.core.ModeConfig
+import fr.tuxthographe.android.core.PrivacyBlacklist
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -51,16 +52,36 @@ class OpenAICompatClient(
         modeCfg: ModeConfig,
         systemPrompt: String,
         timeoutS: Double?,
+    ): CorrectionResult = processText(text, modeCfg, systemPrompt, timeoutS, ttftTimeoutMs = null)
+
+    fun processText(
+        text: String,
+        modeCfg: ModeConfig,
+        systemPrompt: String,
+        timeoutS: Double?,
+        ttftTimeoutMs: Long?,
+        apiKeyOverride: String? = null,
+        baseUrlOverride: String? = null,
     ): CorrectionResult {
         val modelName = modeCfg.model.trim()
         if (modelName.isEmpty()) {
             throw RuntimeException("Aucun modèle configuré pour le fournisseur OpenAI / Local.")
         }
+        val effectiveBaseUrl = (baseUrlOverride?.trim()?.trimEnd('/')?.ifEmpty { null }
+            ?: synchronized(lock) { baseUrl })
+        val effectiveKey = (apiKeyOverride?.trim() ?: synchronized(lock) { apiKey })
+        if (effectiveBaseUrl.startsWith("http://", ignoreCase = true) &&
+            !PrivacyBlacklist.isLocalOpenAiUrl(effectiveBaseUrl)
+        ) {
+            throw SecurityException("Connexion HTTP non chiffrée refusée hors réseau local : utilise https://.")
+        }
+        val useStream = ttftTimeoutMs != null && ttftTimeoutMs > 0L
         val effectiveTimeout = timeoutS ?: if (modeCfg.name == "reformulate") 35.0 else 15.0
         val effectiveTimeoutMs = max(10_000L, (effectiveTimeout * 1000.0).toLong())
+        val readTimeoutMs = if (useStream) max(ttftTimeoutMs, 4_000L).coerceAtMost(effectiveTimeoutMs) else effectiveTimeoutMs
         val client = httpClient.newBuilder()
             .callTimeout(effectiveTimeoutMs + 2_000L, TimeUnit.MILLISECONDS)
-            .readTimeout(effectiveTimeoutMs, TimeUnit.MILLISECONDS)
+            .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
             .build()
 
         val payload = JSONObject()
@@ -73,20 +94,75 @@ class OpenAICompatClient(
                     .put(JSONObject().put("role", "system").put("content", systemPrompt))
                     .put(JSONObject().put("role", "user").put("content", LlmCommon.wrapUserText(text)))
             )
+        if (useStream) {
+            payload.put("stream", true)
+        }
 
         val startMs = clockMs()
-        val req = Request.Builder()
-            .url(endpoint("/chat/completions"))
-            .applyAuth()
+        val reqBuilder = Request.Builder()
+            .url("$effectiveBaseUrl/chat/completions")
+            .header("Content-Type", "application/json")
+            .apply {
+                if (effectiveKey.isNotEmpty()) {
+                    header("Authorization", "Bearer $effectiveKey")
+                }
+            }
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
-            .build()
-        val resp = client.newCall(req).execute()
+        if (useStream) {
+            reqBuilder.header("Accept", "text/event-stream, application/json")
+        }
+        val resp = client.newCall(reqBuilder.build()).execute()
         val code = resp.code
-        val body = resp.use { it.body?.string().orEmpty() }
         if (code >= 400) {
+            val body = resp.use { it.body?.string().orEmpty() }
             throw LlmApiException("$code ${body.take(240)}", code)
         }
 
+        val contentType = resp.header("Content-Type").orEmpty().lowercase()
+        if (useStream && contentType.contains("text/event-stream")) {
+            val sb = StringBuilder()
+            var actualModel = modelName
+            var inTok = 0
+            var outTok = 0
+            val ttft = resp.use { r ->
+                SseStreamReader.readLinesWithTtft(r, startMs, ttftTimeoutMs ?: 4_000L, clockMs) { line, markFirst ->
+                    val chunk = try { JSONObject(line) } catch (_: Exception) { return@readLinesWithTtft }
+                    actualModel = chunk.optString("model", actualModel).ifBlank { actualModel }
+                    val choices = chunk.optJSONArray("choices")
+                    val delta = if (choices != null && choices.length() > 0) {
+                        choices.optJSONObject(0)?.optJSONObject("delta")
+                    } else null
+                    val content = if (delta != null && !delta.isNull("content")) delta.optString("content", "") else ""
+                    if (content.isNotEmpty()) {
+                        markFirst()
+                        sb.append(content)
+                    }
+                    chunk.optJSONObject("usage")?.let { u ->
+                        inTok = max(inTok, u.optInt("prompt_tokens", 0))
+                        outTok = max(outTok, u.optInt("completion_tokens", 0))
+                    }
+                }
+            }
+            val latencyMs = max(0L, clockMs() - startMs)
+            val rawOutput = sb.toString()
+            if (rawOutput.isBlank()) {
+                throw RuntimeException("Réponse vide renvoyée par le serveur OpenAI-compatible.")
+            }
+            return CorrectionResult(
+                text = LlmCommon.finalizeLlmOutput(text, rawOutput),
+                model = actualModel,
+                latencyMs = latencyMs,
+                inputTokens = inTok,
+                outputTokens = outTok,
+                finalSystemPrompt = systemPrompt,
+                provider = LlmCommon.PROVIDER_OPENAI_COMPAT,
+                rawOutput = rawOutput,
+                ttftMs = ttft,
+                streamed = true,
+            )
+        }
+
+        val body = resp.use { it.body?.string().orEmpty() }
         val latencyMs = max(0L, clockMs() - startMs)
         val data = JSONObject(body)
         val choices = data.optJSONArray("choices") ?: JSONArray()

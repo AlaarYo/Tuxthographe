@@ -1,4 +1,4 @@
-"""Point d'entrée principal de Tuxthographe v0.4.0 (Windows 11 / Linux NixOS)."""
+"""Point d'entrée principal de Tuxthographe v0.5.0 (Windows 11 / Linux NixOS)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from tkinter import messagebox
 from tuxthographe import __version__, platform_ops
 from tuxthographe.config import get_config_path, load_config, save_config
 from tuxthographe.controller import TuxthographeController
+from tuxthographe.core.crash_guard import CrashGuard, record_breadcrumb
 from tuxthographe.telemetry import TelemetryManager
 from tuxthographe.ui import TuxthographeApp
 
@@ -21,6 +22,10 @@ from tuxthographe.ui import TuxthographeApp
 def _enable_dpi_awareness() -> None:
     if sys.platform != "win32":
         return
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("AlaarYo.Tuxthographe.Desktop")
+    except Exception:
+        pass
     try:
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
@@ -101,10 +106,25 @@ def main() -> int:
     if args.diagnose:
         ops = platform_ops.get_platform_ops()
         tm = TelemetryManager(persist=False, extra_secrets_provider=lambda: [
-            config.get_effective_api_key(p) for p in ("gemini", "claude", "openai_compatible")
+            k
+            for p in ("gemini", "claude", "openai_compatible")
+            for k in config.get_effective_api_keys(p)
         ])
         snap = tm.collect_environment_snapshot(config=config, ops_module=ops)
-        print(json.dumps(snap, ensure_ascii=False, indent=2))
+        payload_txt = json.dumps(snap, ensure_ascii=False, indent=2) + "\n"
+        if sys.stdout is not None:
+            try:
+                if hasattr(sys.stdout, "reconfigure"):
+                    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+                sys.stdout.write(payload_txt)
+                sys.stdout.flush()
+            except Exception:
+                buf = getattr(sys.stdout, "buffer", None)
+                if buf is not None:
+                    buf.write(payload_txt.encode("utf-8", errors="replace"))
+                    buf.flush()
+                else:
+                    print(json.dumps(snap, ensure_ascii=True, indent=2), flush=True)
         return 0
 
     # Si une commande IPC est passée et qu'une instance Linux tourne déjà, on lui transmet et on quitte.
@@ -134,9 +154,21 @@ def main() -> int:
         _notify_already_running()
         return 0
 
+    crash_guard: CrashGuard | None = None
     try:
         ui_queue: "queue.Queue[tuple[str, object]]" = queue.Queue()
         controller = TuxthographeController(config=config, ui_queue=ui_queue)
+        crash_guard = CrashGuard(
+            config_provider=lambda: config,
+            extra_secrets_provider=lambda: [
+                k
+                for p in ("gemini", "claude", "openai_compatible")
+                for k in config.get_effective_api_keys(p)
+            ],
+            ops_module=platform_ops.get_platform_ops(),
+        )
+        crash_guard.install()
+        record_breadcrumb("app_start", f"version={__version__}")
 
         if hasattr(mutex, "start_server"):
             mutex.start_server(controller.trigger_external_action)
@@ -147,6 +179,7 @@ def main() -> int:
             ui_queue=ui_queue,
             start_minimized=args.minimized and not args.feedback,
             enable_tray=True,
+            crash_guard=crash_guard,
         )
 
         if args.feedback:
@@ -157,6 +190,8 @@ def main() -> int:
         app.run()
         return 0
     finally:
+        if crash_guard is not None:
+            crash_guard.uninstall()
         mutex.release()
 
 

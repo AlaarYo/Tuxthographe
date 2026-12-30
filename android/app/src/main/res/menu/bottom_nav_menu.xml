@@ -9,11 +9,11 @@
         android:icon="@drawable/ic_nav_api"
         android:title="@string/nav_api" />
     <item
-        android:id="@+id/nav_contexts"
+        android:id="@+id/nav_history"
         android:icon="@drawable/ic_nav_contexts"
-        android:title="@string/nav_contexts" />
+        android:title="@string/nav_history" />
     <item
-        android:id="@+id/nav_updates"
+        android:id="@+id/nav_settings"
         android:icon="@drawable/ic_nav_updates"
-        android:title="@string/nav_updates" />
+        android:title="@string/nav_settings" />
 </menu>

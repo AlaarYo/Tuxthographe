@@ -3,21 +3,23 @@
     android:id="@+id/imeRoot"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:background="@color/tux_slate_900"
+    android:background="?attr/colorSurface"
     android:orientation="vertical"
-    android:paddingHorizontal="12dp"
-    android:paddingTop="12dp"
-    android:paddingBottom="22dp">
+    android:paddingHorizontal="8dp"
+    android:paddingTop="8dp"
+    android:paddingBottom="16dp">
 
+    <!-- Ligne supérieure : icône, statut, badge moteur en haut à droite (Q6.2) -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:orientation="horizontal"
+        android:paddingHorizontal="4dp">
 
         <ImageView
-            android:layout_width="28dp"
-            android:layout_height="28dp"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
             android:contentDescription="@string/app_name"
             android:src="@drawable/ic_tux_professor" />
 
@@ -25,55 +27,75 @@
             android:id="@+id/tvImeStatus"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
+            android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:ellipsize="end"
-            android:maxLines="1"
+            android:maxLines="2"
             android:text="Tuxthographe prêt"
-            android:textColor="@color/tux_text_primary"
-            android:textSize="13sp"
+            android:textColor="?attr/colorOnSurface"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <ProgressBar
             android:id="@+id/pbImeBusy"
             style="?android:attr/progressBarStyleSmall"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
+            android:layout_width="16dp"
+            android:layout_height="16dp"
             android:layout_marginEnd="6dp"
-            android:indeterminateTint="@color/tux_amber_400"
+            android:indeterminateTint="?attr/tuxStatusWarning"
             android:visibility="gone" />
 
         <TextView
-            android:id="@+id/tvImeProfileBadge"
+            android:id="@+id/tvImeEngineBadge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:background="@drawable/bg_badge_pill"
-            android:contentDescription="Changer le profil de contexte"
-            android:minHeight="36dp"
+            android:contentDescription="Moteur de correction actif"
             android:gravity="center"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="4dp"
-            android:text="Général"
-            android:textColor="@color/tux_sky_400"
-            android:textSize="11sp" />
+            android:minHeight="26dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="2dp"
+            android:text="● Cloud · Gemini"
+            android:textColor="?attr/tuxStatusOk"
+            android:textSize="10sp"
+            android:textStyle="bold" />
     </LinearLayout>
 
-    <LinearLayout
+    <!-- Bannière rouge affichée uniquement en mode compagnon si Tux est défini par défaut par erreur (Q6.5b) -->
+    <TextView
+        android:id="@+id/tvImeDefaultWarning"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="10dp"
-        android:orientation="horizontal">
+        android:layout_marginTop="6dp"
+        android:background="@color/tux_rose_bg"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp"
+        android:text="⚠ Tuxthographe est défini comme clavier principal. Touche « ⌨ Clavier » pour revenir à ton clavier habituel."
+        android:textColor="@color/tux_hc_error"
+        android:textSize="11sp"
+        android:visibility="gone" />
+
+    <!-- Barre d'actions Tux (au-dessus des lettres en mode clavier complet, autonome en mode compagnon) -->
+    <LinearLayout
+        android:id="@+id/imeActionBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="2dp">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnImeFast"
             android:layout_width="0dp"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:contentDescription="Corriger le texte rapidement"
+            android:contentDescription="Corriger les fautes du texte"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minHeight="48dp"
+            android:paddingHorizontal="8dp"
             android:text="Corriger"
             android:textSize="12sp" />
 
@@ -81,14 +103,15 @@
             android:id="@+id/btnImeReformulate"
             style="@style/Widget.Material3.Button.TonalButton"
             android:layout_width="0dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="4dp"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="2dp"
             android:layout_marginEnd="4dp"
             android:layout_weight="1"
-            android:contentDescription="Reformuler le texte"
+            android:contentDescription="Reformuler le texte naturellement"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minHeight="48dp"
+            android:paddingHorizontal="8dp"
             android:text="Reformuler"
             android:textSize="12sp" />
 
@@ -96,7 +119,7 @@
             android:id="@+id/btnImeUndo"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
+            android:layout_height="wrap_content"
             android:layout_marginEnd="4dp"
             android:contentDescription="Annuler la dernière correction"
             android:insetTop="0dp"
@@ -104,21 +127,62 @@
             android:minWidth="48dp"
             android:minHeight="48dp"
             android:paddingHorizontal="10dp"
-            android:text="↩"
-            android:textSize="14sp" />
+            android:text="↩ Annuler"
+            android:textSize="11sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <!-- Ligne utilitaire : Profil + bouton explicite ⌨ Clavier (masqué en mode clavier complet) -->
+    <LinearLayout
+        android:id="@+id/imeUtilityRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="2dp">
+
+        <TextView
+            android:id="@+id/tvImeProfileBadge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:background="@drawable/bg_badge_pill"
+            android:contentDescription="Changer le profil de contexte"
+            android:gravity="center"
+            android:minWidth="48dp"
+            android:minHeight="48dp"
+            android:paddingHorizontal="12dp"
+            android:paddingVertical="4dp"
+            android:text="Général"
+            android:textColor="?attr/tuxStatusInfo"
+            android:textSize="11sp" />
+
+        <View
+            android:layout_width="0dp"
+            android:layout_height="1dp"
+            android:layout_weight="1" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnImeBackKeyboard"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="wrap_content"
-            android:layout_height="48dp"
-            android:contentDescription="Revenir au clavier précédent"
+            android:layout_height="wrap_content"
+            android:contentDescription="Revenir à ton clavier habituel"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="48dp"
             android:minHeight="48dp"
-            android:paddingHorizontal="10dp"
-            android:text="Clav."
+            android:paddingHorizontal="12dp"
+            android:text="⌨ Clavier"
             android:textSize="12sp" />
     </LinearLayout>
+
+    <!-- Conteneur du clavier complet AZERTY/QWERTY/Symboles/Numérique (visible en mode clavier complet uniquement) -->
+    <LinearLayout
+        android:id="@+id/imeFullKeyboardContainer"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:orientation="vertical"
+        android:visibility="gone" />
 </LinearLayout>

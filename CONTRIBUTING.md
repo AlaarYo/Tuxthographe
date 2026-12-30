@@ -1,51 +1,91 @@
-# Contribuer à Tuxthographe (Windows 11 ↔ Linux NixOS)
+# Contribuer à Tuxthographe
 
-Ce dépôt est conçu pour être facilement partagé entre plusieurs machines (Windows 11 et Linux/NixOS) et plusieurs contributeurs humains ou IA.
+Merci de t'intéresser au projet ! **Tuxthographe** est ouvert à toutes les contributions, quel que soit ton niveau en programmation — code, accessibilité, linguistique, tests ou documentation.
 
-## 1. Récupérer le projet
+> **Tu débutes ou tu as des difficultés avec l'orthographe ?** Aucun souci, c'est exactement pour ça que ce projet existe. Écris tes Issues et PR comme tu peux, avec bienveillance.
+
+---
+
+## Comment aider ?
+
+- **Code** : Python (Windows 11, Linux/NixOS, CustomTkinter), Kotlin (Android, QuickJS, LiteRT-LM), Nix (`flake.nix`).
+- **Accessibilité (WCAG)** : contrastes AA/AAA, navigation clavier, lecteurs d'écran / TalkBack, clarté des libellés sans jargon.
+- **Linguistique & français** : phrases de test pour le [benchmark de style naturel](tests/benchmark_natural_style.py), améliorations des profils de contexte et du post-nettoyage typographique.
+- **Tests terrain & retours** : essais sur différents compositeurs Wayland (Hyprland, Sway, Niri, GNOME, KDE), versions Windows ou téléphones Android.
+- **Documentation & packaging** : tutoriels, guides, paquets Linux (Flatpak, AUR, etc.).
+
+---
+
+## 1. Récupérer le dépôt
 
 ```bash
-git clone <url-du-depot> Tuxthographe
+git clone https://github.com/AlaarYo/Tuxthographe.git
 cd Tuxthographe
 ```
 
-*(Pour envoyer les modifications sur GitHub / GitLab plus tard :)*
-```bash
-git remote add origin <url-du-depot>
-git push -u origin main
-```
-
-## 2. Travailler proprement sur une branche
+Crée ensuite une branche dédiée pour ta modification :
 
 ```bash
-git checkout -b fix/mon-amelioration-nixos
-# ... faire les modifications ...
+git checkout -b feat/ma-contribution
 ```
 
-Pense à lire [AGENTS.md](AGENTS.md) (et [CLAUDE.md](CLAUDE.md) si tu utilises Claude Code).
+Pense à parcourir [**`AGENTS.md`**](AGENTS.md) (carte du code et règles critiques) et [**`ROADMAP_V05.md`**](ROADMAP_V05.md) (vision produit v0.5).
 
-## 3. Tester avant de commiter
+---
 
-- **Windows 11 (PowerShell)** :
-  ```powershell
-  .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-  .\.venv\Scripts\python.exe main.py --diagnose
-  ```
-- **Linux / NixOS** :
-  ```bash
-  nix develop
-  python3 -m unittest discover -s tests -v
-  python3 main.py --diagnose
-  ```
+## 2. Environnement de développement & tests
 
-## 4. Envoyer & mettre à jour les machines
+### Windows 11 (PowerShell)
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe main.py --version
+.\.venv\Scripts\python.exe main.py --diagnose
+```
+
+### Linux / NixOS
 
 ```bash
-git add -p
-git commit -m "fix(linux): description courte"
-git push -u origin fix/mon-amelioration-nixos
+nix develop
+python3 -m unittest discover -s tests -v
+python3 main.py --version
+python3 main.py --diagnose
 ```
 
-Une fois fusionné dans `main` :
-- **Sur Windows 11** : clique `🔄 Mettre à jour` dans l'application (ou lance `installers\windows\Mettre_a_jour_Tuxthographe.bat`).
-- **Sur Linux / NixOS** : lance `tuxthographe-update` (ou `nix flake update tuxthographe` si installé via Home Manager / NixOS module).
+### Android (`android/`)
+
+```bash
+cd android
+./gradlew testStandardDebugUnitTest testBulleDebugUnitTest --no-daemon
+```
+
+---
+
+## 3. Règles essentielles à respecter
+
+1. **Isolation multi-OS** : toute API spécifique Windows (`winreg`, `comtypes`, `ctypes.windll`) reste dans `win32_ops.py` ou protégée par `if sys.platform == "win32":`.
+2. **Zéro fuite de secret** : ne commite jamais `config.json`, `history.json`, `*.keystore`, `keystore.properties`, `release-dist/` ni de vraie clé API. Tout export ou log passe par `telemetry.sanitize_secrets()`.
+3. **Anthropic Claude (Adaptive Thinking)** : ne jamais envoyer `temperature` quand `thinking` est actif, et conserver `max_tokens >= 4096`.
+4. **Encodages & fins de ligne** (vérifiés automatiquement par `tests/test_v05.py`) :
+   - **LF (`\n`) strict** pour tous les `.sh`, `.nix`, `.yml`, `android/version.properties` et fichiers Markdown.
+   - **UTF-8 avec BOM** pour `installers/windows/install_windows.ps1`, `installers/reports/deploy_worker.ps1` et `packaging/windows/build_windows_release.ps1`.
+5. **Édition Android `standard`** : ne doit jamais déclarer `BIND_ACCESSIBILITY_SERVICE`.
+
+---
+
+## 4. Commits & Pull Request
+
+Utilise des messages de commit courts et clairs (style Conventional Commits) :
+
+```text
+feat(ui): ajoute un raccourci pour copier le dernier original
+fix(linux): corrige le presse-papier sur Sway
+docs(readme): ajoute une capture Android
+test(style): enrichit le corpus de style naturel
+```
+
+Puis pousse ta branche et ouvre une Pull Request vers `main` (ou `v0.5` si le travail concerne la branche d'intégration en cours).
+
+En contribuant, tu acceptes de respecter notre [Code de conduite](CODE_OF_CONDUCT.md) et la licence [MIT](LICENSE).

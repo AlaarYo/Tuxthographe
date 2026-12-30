@@ -1,5 +1,40 @@
 # Journal des modifications (Changelog)
 
+## v0.5.0 — Refonte Solidité, Accessibilité, IA Locale & Style Naturel (2026-12-27)
+
+### Packaging & Distribution légère (Multi-OS)
+- **Windows** : build `PyInstaller --onedir` empaqueté en installateur **Inno Setup** sans droits administrateur (`Tuxthographe-Setup-0.5.0.exe`, mise à jour en place conservant clés et réglages) **+** archive portable (`Tuxthographe-0.5.0-windows-portable.zip`).
+- **Linux / NixOS** : mise à jour de `flake.nix`, `shell.nix` et `install_nixos.sh` (copie `models_manifest.json`, `CREDITS.md`, `docs/`) **+** archive portable (`Tuxthographe-0.5.0-linux-portable.tar.gz`).
+- **Android** : APK Release signés `Tuxthographe-0.5.0-standard.apk` et `Tuxthographe-0.5.0-bulle.apk` (`versionCode: 17`, < 35 Mo hors modèles), correction de la normalisation du suffixe `-bulle` dans `AppUpdater`.
+- **CI GitHub Releases** : nouveau workflow unifié `.github/workflows/release.yml` (Windows + Linux + Android + `SHA256SUMS.txt`).
+- **Compatibilité binaire gelé** : `get_bundle_root()`, `resolve_resource_path()`, démarrage auto `--minimized` sur `sys.executable`, et téléchargement/lancement vérifié SHA-256 des mises à jour GitHub `.exe`.
+- **Documentation** : nouveau guide 1 page [`docs/GUIDE_PROCHES.md`](docs/GUIDE_PROCHES.md), mise à jour `docs/AIDE_IA.md` (tutoiement), `README.md` et `AGENTS.md`.
+
+### Cœur réseau, Multi-Clés & Routage hybride
+- Transport `httpx[http2]` unifié avec streaming SSE et délai premier token (`TTFT = 4,0 s`) : bascule quasi instantanée sur `503`/`504`.
+- Pool multi-clés chiffrées (DPAPI Windows / Android Keystore) avec rotation automatique sur `429` (cooldown `60 s` RPM / `3 600 s` journalier).
+- Routeur hybride et **liste noire Confidentialité** (vide par défaut + suggestions opt-in) garantissant 0 requête réseau.
+- Catalogue d'erreurs `TUX-*` (16 codes clairs en français simple).
+- Correctifs issus des traces PC : profil `Mail / Pro` (`webmail`, `roundcube`, `zimbra`, `sogo`…), règle chirurgicale UIA `50033` pour apps Electron.
+
+### Style naturel & Anti-tics IA
+- Socle **Style naturel** activé par défaut (conservant le rythme des phrases et les apostrophes typographiques `’`) + post-nettoyage typographique déterministe.
+- **Voie A — Correction chirurgicale** par patch JSON minimal en mode Rapide (≥ 200 car., repli transparent).
+- **Voie B — Empreinte de mon style** (*Few-Shot* 3–5 exemples par profil).
+
+### IA locale & Hors-ligne (PC + Android)
+- **Palier 0 (sans IA)** : **Grammalecte FR 2.3.0** (in-process Python sur PC / QuickJS sur Android).
+- **Paliers 1 & 2** : SLM/LLM 1.7B–8B Q4 téléchargeables à la demande avec reprise `Range` et vérification SHA-256 (`llama-server` isolé avec Job Object Win32 sur PC ; `LiteRT-LM` isolé dans `android:process=":llm"` sur Android).
+- Sondes matériel et réseau (alerte/blocage 4G, stockage Interne/SD sur Android, économie batterie OS).
+
+### Expérience utilisateur, Tutoriel & Accessibilité (Desktop + Android)
+- **Architecture UI Desktop modulaire** (`tuxthographe/ui/`) avec **Mode Simple** (4 vues) / **Mode Avancé** (7 vues) et **Tutoriel 4 étapes** (Gemini & Claude côte à côte, QR code, hors-ligne, zone d'essai).
+- **Android refondu** : anti-crash au redémarrage (*lazy* + Direct Boot), 3 modes au premier lancement (Barre d'aide `companion_ime`, **Clavier complet AZERTY/QWERTY intégré**, Minimaliste), scanner QR hors-ligne (AES-256-GCM + PIN 6 chiffres), thème par défaut `Système` (DayNight).
+- **Tutoiement chaleureux unifié** et **phrase d'essai unifiée** sur Desktop et Android ; audit automatisé **Zéro Jargon**, focus rings clavier, contrastes AA/AAA et TalkBack.
+- **Auto-MAJ silencieuse** (SemVer 2.0.0 strict, `ETag`/`304`, SHA-256), **Crash Guard v2**, **Signaler un bug** 100 % anonyme (client Worker Cloudflare + secours copier/fichier), **Aide (mon IA)**.
+
+---
+
 ## v0.4.0 — Version stable, interface sobre & accessibilité (2026-12-25)
 
 ### Interface & Accessibilité (Desktop)

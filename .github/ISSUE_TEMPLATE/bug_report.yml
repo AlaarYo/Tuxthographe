@@ -1,0 +1,77 @@
+name: "Signaler un bug"
+description: "Un comportement inattendu, un plantage ou un souci de raccourci/affichage ?"
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci pour ton retour !
+        > **Astuce sans compte GitHub** : tu peux aussi utiliser le bouton **`Signaler un bug`** intégré dans l'application (**Réglages**). Il envoie un rapport **100 % anonyme** avec le contexte technique utile.
+        >
+        > **Sécurité** : ne colle **jamais** de clé API ni de texte personnel/confidentiel dans cette issue.
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: "Plateforme"
+      options:
+        - "Windows 11 (Installateur .exe)"
+        - "Windows 11 (Portable .zip)"
+        - "Windows 11 (Depuis les sources / .venv)"
+        - "Linux / NixOS (Flake / Home Manager / script)"
+        - "Linux (Archive portable .tar.gz)"
+        - "Android (Édition Standard)"
+        - "Android (Édition Bulle USB)"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: "Version de Tuxthographe"
+      description: "Affichée dans l'app ou via `python main.py --version`."
+      placeholder: "ex. 0.5.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: engine
+    attributes:
+      label: "Moteur utilisé"
+      options:
+        - "Google Gemini"
+        - "Anthropic Claude"
+        - "OpenAI / Mistral / Groq / OpenRouter"
+        - "Ollama / serveur local compatible OpenAI"
+        - "IA locale intégrée (llama-server / LiteRT-LM)"
+        - "Grammalecte (hors-ligne sans IA)"
+        - "Sans rapport avec un moteur"
+    validations:
+      required: true
+
+  - type: input
+    id: error_code
+    attributes:
+      label: "Code d'erreur (optionnel)"
+      description: "Si l'app a affiché un code commençant par `TUX-`."
+      placeholder: "ex. TUX-UIA-BLOCK, TUX-API-429, TUX-LOC-UNAVAIL"
+
+  - type: textarea
+    id: description
+    attributes:
+      label: "Que s'est-il passé ? (et comment reproduire)"
+      description: "Décris simplement ce que tu as fait, ce que tu attendais et ce qui s'est produit."
+      placeholder: |
+        1. J'ai ouvert ...
+        2. J'ai appuyé sur Ctrl + Maj + Espace ...
+        3. Résultat observé : ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Sortie de diagnostic ou journaux sanitisés (optionnel)"
+      description: "Vérifie qu'aucune clé API ni information privée ne s'y trouve."
+      render: text

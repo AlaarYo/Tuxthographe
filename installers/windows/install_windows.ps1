@@ -116,7 +116,7 @@ function Copy-AppSources {
     param([string]$Src, [string]$Dst)
     New-Item -ItemType Directory -Path $Dst -Force | Out-Null
 
-    $singleFiles = @("main.py", "requirements.txt", "run_tuxthographe.bat", "run_tuxthographe_silent.vbs", "README.md")
+    $singleFiles = @("main.py", "requirements.txt", "models_manifest.json", "CREDITS.md", "run_tuxthographe.bat", "run_tuxthographe_silent.vbs", "README.md")
     foreach ($f in $singleFiles) {
         $srcFile = Join-Path $Src $f
         if (Test-Path $srcFile) {
@@ -124,7 +124,7 @@ function Copy-AppSources {
         }
     }
 
-    $dirs = @("tuxthographe", "assets")
+    $dirs = @("tuxthographe", "assets", "docs")
     foreach ($d in $dirs) {
         $srcSub = Join-Path $Src $d
         if (-not (Test-Path $srcSub)) { continue }

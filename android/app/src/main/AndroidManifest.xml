@@ -6,6 +6,14 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
 
     <queries>
         <intent>
@@ -22,10 +30,10 @@
         android:networkSecurityConfig="@xml/network_security_config"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Tuxthographe"
+        android:theme="@style/Theme.Tuxthographe.Light"
         tools:targetApi="35">
 
-        <!-- Activité principale (4 onglets) -->
+        <!-- Activité principale (4 onglets Mode Simple + options avancées) -->
         <activity
             android:name=".ui.MainActivity"
             android:exported="true"
@@ -35,6 +43,18 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Tutoriel interactif 4 étapes + choix du mode Android (Point 6.6) -->
+        <activity
+            android:name=".ui.OnboardingActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Scanner QR Code hors-ligne (CameraX + ZXing) -->
+        <activity
+            android:name=".ui.QrScannerActivity"
+            android:exported="false"
+            android:screenOrientation="portrait" />
 
         <!-- Action sélection native #1 : correction rapide directe sur place (zéro permission) -->
         <activity
@@ -111,6 +131,24 @@
                 android:name="android.view.im"
                 android:resource="@xml/tux_ime_method" />
         </service>
+
+        <!-- Processus isolé :llm pour l'IA locale Android (protège le clavier contre le Low Memory Killer) -->
+        <service
+            android:name=".local.LocalLlmService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync"
+            android:process=":llm" />
+
+        <!-- WorkManager ForegroundService déclaré en dataSync (Android 14+) -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
+        <!-- Actions notification Pause / Annuler pour les téléchargements locaux -->
+        <receiver
+            android:name=".local.DownloadActionReceiver"
+            android:exported="false" />
 
         <!-- FileProvider pour l'installation d'APK (auto-mise à jour Wi-Fi / GitHub) et exports -->
         <provider

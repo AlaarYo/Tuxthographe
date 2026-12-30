@@ -234,10 +234,20 @@ class GeminiClient(
         modeCfg: ModeConfig,
         systemPrompt: String,
         timeoutS: Double?,
+    ): CorrectionResult = processText(text, modeCfg, systemPrompt, timeoutS, ttftTimeoutMs = null, skipModelFallbackOn429 = false)
+
+    fun processText(
+        text: String,
+        modeCfg: ModeConfig,
+        systemPrompt: String,
+        timeoutS: Double?,
+        ttftTimeoutMs: Long?,
+        skipModelFallbackOn429: Boolean = false,
+        apiKeyOverride: String? = null,
     ): CorrectionResult {
-        val key = currentKey()
+        val key = apiKeyOverride?.trim() ?: currentKey()
         if (key.isEmpty()) {
-            throw RuntimeException("Clé API Gemini manquante. Ajoute-la dans l'onglet API & Modes.")
+            throw RuntimeException("Clé API Gemini manquante. Ajoute-la dans Moteur & Clés.")
         }
         val modelName = modeCfg.model.trim()
         if (modelName.isEmpty()) {
@@ -279,11 +289,22 @@ class GeminiClient(
         var usedModel = firstModel
         var fallbackNote = ""
         val startMs = clockMs()
+        var streamResult: SseStreamReader.StreamResult? = null
         var data: JSONObject? = null
 
+        fun callModel(cfg: ModeConfig, tOut: Double): Triple<JSONObject?, SseStreamReader.StreamResult?, String> {
+            return if (ttftTimeoutMs != null && ttftTimeoutMs > 0L) {
+                postStreamingOrJson(key, cfg, systemPrompt, wrapped, tOut, ttftTimeoutMs)
+            } else {
+                val (respData, thinkingNote) = postOnce(key, cfg, systemPrompt, wrapped, tOut)
+                Triple(respData, null, thinkingNote)
+            }
+        }
+
         try {
-            val (respData, thinkingNote) = postOnce(key, firstCfg, systemPrompt, wrapped, firstTimeout)
+            val (respData, sr, thinkingNote) = callModel(firstCfg, firstTimeout)
             data = respData
+            streamResult = sr
             fallbackNote = when {
                 directNote.isNotEmpty() && thinkingNote.isNotEmpty() -> "$directNote — $thinkingNote"
                 directNote.isNotEmpty() -> directNote
@@ -291,13 +312,14 @@ class GeminiClient(
             }
         } catch (exc: Exception) {
             val notFound = isModelNotFoundError(exc)
+            val isQuota = isQuotaError(exc)
             val transient = isTransientOverloadError(exc)
             if (notFound) {
                 markModelNotFound(firstModel)
-            } else if (transient) {
+            } else if (transient && !(skipModelFallbackOn429 && isQuota)) {
                 markModelCooldown(firstModel, exc)
             }
-            if (remainingFallbacks.isEmpty() || (!notFound && !transient)) {
+            if ((skipModelFallbackOn429 && isQuota) || remainingFallbacks.isEmpty() || (!notFound && !transient)) {
                 throw exc
             }
             val primaryReason = fallbackReasonLabel(exc)
@@ -309,8 +331,9 @@ class GeminiClient(
                     powerLevel = capFallbackPower(modeCfg.powerLevel, fbModel, modeCfg.name),
                 )
                 try {
-                    val (fbData, thinkingNote) = postOnce(key, fbCfg, systemPrompt, wrapped, fbTimeout)
+                    val (fbData, fbSr, thinkingNote) = callModel(fbCfg, fbTimeout)
                     data = fbData
+                    streamResult = fbSr
                     usedModel = fbModel
                     fallbackNote = buildString {
                         append("Bascule auto vers $fbModel ($primaryReason $firstModel)")
@@ -331,11 +354,11 @@ class GeminiClient(
                     }
                 }
             }
-            if (data == null) throw lastExc
+            if (data == null && streamResult == null) throw lastExc
         }
 
         val latencyMs = max(0L, clockMs() - startMs)
-        val rawOutput = extractGeminiText(data)
+        val rawOutput = streamResult?.text ?: data?.let { extractGeminiText(it) }.orEmpty()
         if (rawOutput.isBlank()) {
             throw RuntimeException("Réponse vide renvoyée par Gemini.")
         }
@@ -343,19 +366,104 @@ class GeminiClient(
         val finalText = LlmCommon.finalizeLlmOutput(text, rawOutput)
         clearModelCooldown(usedModel)
         storeCache(modeCfg, systemPrompt, cleanedInput, usedModel, finalText.trim())
-        val usage = data.optJSONObject("usageMetadata")
+        val usage = data?.optJSONObject("usageMetadata")
         return CorrectionResult(
             text = finalText,
             model = usedModel,
             latencyMs = latencyMs,
-            inputTokens = usage?.optInt("promptTokenCount", 0) ?: 0,
-            outputTokens = usage?.optInt("candidatesTokenCount", 0) ?: 0,
-            thoughtTokens = usage?.optInt("thoughtsTokenCount", 0) ?: 0,
+            inputTokens = streamResult?.inputTokens ?: (usage?.optInt("promptTokenCount", 0) ?: 0),
+            outputTokens = streamResult?.outputTokens ?: (usage?.optInt("candidatesTokenCount", 0) ?: 0),
+            thoughtTokens = streamResult?.thoughtTokens ?: (usage?.optInt("thoughtsTokenCount", 0) ?: 0),
             finalSystemPrompt = systemPrompt,
             fallbackNote = fallbackNote,
             provider = LlmCommon.PROVIDER_GEMINI,
             rawOutput = rawOutput,
+            ttftMs = streamResult?.ttftMs ?: 0L,
+            streamed = streamResult?.streamed ?: false,
         )
+    }
+
+    private fun postStreamingOrJson(
+        key: String,
+        modeCfg: ModeConfig,
+        systemPrompt: String,
+        wrappedContents: String,
+        timeoutS: Double,
+        ttftTimeoutMs: Long,
+    ): Triple<JSONObject?, SseStreamReader.StreamResult?, String> {
+        val attemptStartMs = clockMs()
+        val modelName = modeCfg.model.trim()
+        val effectiveTimeoutMs = max(10_000L, (timeoutS * 1000.0).toLong())
+        val client = httpClient.newBuilder()
+            .callTimeout(effectiveTimeoutMs + 2_000L, TimeUnit.MILLISECONDS)
+            .readTimeout(max(ttftTimeoutMs, 1_500L).coerceAtMost(effectiveTimeoutMs), TimeUnit.MILLISECONDS)
+            .build()
+        val url = "${baseUrl.trimEnd('/')}/models/$modelName:streamGenerateContent?alt=sse"
+
+        fun execute(includeThinking: Boolean): okhttp3.Response {
+            val payload = buildGeminiPayload(modeCfg, systemPrompt, wrappedContents, includeThinking)
+            val body = payload.toString().toRequestBody(JSON_MEDIA_TYPE)
+            val req = Request.Builder()
+                .url(url)
+                .header("x-goog-api-key", key)
+                .header("Accept", "text/event-stream, application/json")
+                .header("Content-Type", "application/json")
+                .post(body)
+                .build()
+            return client.newCall(req).execute()
+        }
+
+        val includeThinking = shouldIncludeThinking(modelName)
+        var thinkingNote = ""
+        var resp = execute(includeThinking)
+        val hasThinking = includeThinking && buildRestThinkingConfig(modelName, modeCfg.powerLevel) != null
+
+        if (resp.code == 400 && hasThinking) {
+            val errBody = resp.use { it.body?.string().orEmpty() }
+            if (isThinkingConfigError(errBody)) {
+                markNoThinking(modelName)
+                thinkingNote = "Paramètre de réflexion ignoré (non supporté par ce modèle)."
+                resp = execute(false)
+            } else {
+                throw LlmApiException("400 ${errBody.take(240)}", 400)
+            }
+        }
+        if (resp.code >= 400) {
+            val code = resp.code
+            val errBody = resp.use { it.body?.string().orEmpty() }
+            throw LlmApiException("$code ${errBody.take(240)}", code)
+        }
+        val contentType = resp.header("Content-Type").orEmpty().lowercase()
+        if (contentType.contains("text/event-stream")) {
+            val sb = StringBuilder()
+            var inTok = 0
+            var outTok = 0
+            var thTok = 0
+            val ttft = resp.use { r ->
+                SseStreamReader.readLinesWithTtft(r, attemptStartMs, ttftTimeoutMs, clockMs) { jsonStr, markFirst ->
+                    val chunk = try { JSONObject(jsonStr) } catch (_: Exception) { return@readLinesWithTtft }
+                    val txt = extractGeminiText(chunk)
+                    if (txt.isNotEmpty()) {
+                        markFirst()
+                        sb.append(txt)
+                    } else if (hasGeminiThoughtPart(chunk)) {
+                        markFirst()
+                    }
+                    chunk.optJSONObject("usageMetadata")?.let { u ->
+                        inTok = max(inTok, u.optInt("promptTokenCount", 0))
+                        outTok = max(outTok, u.optInt("candidatesTokenCount", 0))
+                        thTok = max(thTok, u.optInt("thoughtsTokenCount", 0))
+                    }
+                }
+            }
+            return Triple(
+                null,
+                SseStreamReader.StreamResult(sb.toString(), ttft, true, inTok, outTok, thTok, modelName),
+                thinkingNote,
+            )
+        }
+        val rawBody = resp.use { it.body?.string().orEmpty() }
+        return Triple(JSONObject(rawBody), null, thinkingNote)
     }
 
     override fun listAvailableModels(): List<String> {
@@ -510,9 +618,22 @@ class GeminiClient(
             val sb = StringBuilder()
             for (i in 0 until parts.length()) {
                 val p = parts.optJSONObject(i) ?: continue
+                if (p.optBoolean("thought", false)) continue
                 sb.append(p.optString("text", ""))
             }
             return sb.toString()
+        }
+
+        fun hasGeminiThoughtPart(data: JSONObject): Boolean {
+            val candidates = data.optJSONArray("candidates") ?: return false
+            if (candidates.length() == 0) return false
+            val content = candidates.optJSONObject(0)?.optJSONObject("content") ?: return false
+            val parts = content.optJSONArray("parts") ?: return false
+            for (i in 0 until parts.length()) {
+                val p = parts.optJSONObject(i) ?: continue
+                if (p.optBoolean("thought", false)) return true
+            }
+            return false
         }
 
         fun pickFallbackModels(primaryModel: String, modeName: String, maxFallbacks: Int = 2): List<String> {
@@ -576,10 +697,11 @@ class GeminiClient(
         }
 
         fun isTransientOverloadError(exc: Exception): Boolean {
+            if (exc is fr.tuxthographe.android.core.TtftTimeoutException) return true
             val code = (exc as? LlmApiException)?.statusCode ?: 0
             if (code in setOf(429, 500, 503, 504)) return true
             val low = exc.message.orEmpty().lowercase()
-            return listOf("503", "504", "unavailable", "deadline", "timed out", "timeout", "overloaded", "500", "internal", "429", "resource_exhausted", "quota")
+            return listOf("503", "504", "unavailable", "deadline", "timed out", "timeout", "ttft", "overloaded", "500", "internal", "429", "resource_exhausted", "quota")
                 .any { low.contains(it) }
         }
 

@@ -35,8 +35,8 @@ class ClaudeClient(
         apiKey
     }
 
-    private fun postMessages(payload: JSONObject, timeoutS: Double): JSONObject {
-        val key = currentKey()
+    private fun postMessages(payload: JSONObject, timeoutS: Double, keyOverride: String? = null): JSONObject {
+        val key = keyOverride?.trim()?.ifEmpty { null } ?: currentKey()
         val effectiveTimeoutMs = max(10_000L, (timeoutS * 1000.0).toLong())
         val client = httpClient.newBuilder()
             .callTimeout(effectiveTimeoutMs + 2_000L, TimeUnit.MILLISECONDS)
@@ -63,6 +63,15 @@ class ClaudeClient(
         modeCfg: ModeConfig,
         systemPrompt: String,
         timeoutS: Double?,
+    ): CorrectionResult = processText(text, modeCfg, systemPrompt, timeoutS, ttftTimeoutMs = null)
+
+    fun processText(
+        text: String,
+        modeCfg: ModeConfig,
+        systemPrompt: String,
+        timeoutS: Double?,
+        ttftTimeoutMs: Long?,
+        apiKeyOverride: String? = null,
     ): CorrectionResult {
         val modelName = modeCfg.model.trim()
         if (modelName.isEmpty()) {
@@ -74,44 +83,112 @@ class ClaudeClient(
         var fallbackNote = ""
         val startMs = clockMs()
 
+        fun executeRequest(p: JSONObject): Pair<JSONObject?, SseStreamReader.StreamResult?> {
+            if (ttftTimeoutMs == null || ttftTimeoutMs <= 0L) {
+                return postMessages(p, effectiveTimeout, apiKeyOverride) to null
+            }
+            val attemptStartMs = clockMs()
+            val key = apiKeyOverride?.trim()?.ifEmpty { null } ?: currentKey()
+            val effectiveTimeoutMs = max(10_000L, (effectiveTimeout * 1000.0).toLong())
+            val client = httpClient.newBuilder()
+                .callTimeout(effectiveTimeoutMs + 2_000L, TimeUnit.MILLISECONDS)
+                .readTimeout(max(ttftTimeoutMs, 1_500L).coerceAtMost(effectiveTimeoutMs), TimeUnit.MILLISECONDS)
+                .build()
+            val streamPayload = JSONObject(p.toString()).put("stream", true)
+            val req = Request.Builder()
+                .url("${baseUrl.trimEnd('/')}/messages")
+                .header("x-api-key", key)
+                .header("anthropic-version", ANTHROPIC_VERSION)
+                .header("Accept", "text/event-stream, application/json")
+                .header("Content-Type", "application/json")
+                .post(streamPayload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            val resp = client.newCall(req).execute()
+            if (resp.code >= 400) {
+                val code = resp.code
+                val body = resp.use { it.body?.string().orEmpty() }
+                throw LlmApiException(extractErrorDetail(code, body), code)
+            }
+            val ct = resp.header("Content-Type").orEmpty().lowercase()
+            if (ct.contains("text/event-stream")) {
+                val sb = StringBuilder()
+                var inTok = 0
+                var outTok = 0
+                var actualModel = p.optString("model", modelName)
+                val ttft = resp.use { r ->
+                    SseStreamReader.readLinesWithTtft(r, attemptStartMs, ttftTimeoutMs, clockMs) { data, markFirst ->
+                        val evt = try { JSONObject(data) } catch (_: Exception) { return@readLinesWithTtft }
+                        when (evt.optString("type")) {
+                            "message_start" -> {
+                                evt.optJSONObject("message")?.let { m ->
+                                    actualModel = m.optString("model", actualModel).ifBlank { actualModel }
+                                    m.optJSONObject("usage")?.let { u -> inTok = max(inTok, u.optInt("input_tokens", 0)) }
+                                }
+                            }
+                            "content_block_delta" -> {
+                                val delta = evt.optJSONObject("delta")
+                                if (delta?.optString("type") == "text_delta") {
+                                    val chunk = delta.optString("text", "")
+                                    if (chunk.isNotEmpty()) {
+                                        markFirst()
+                                        sb.append(chunk)
+                                    }
+                                } else if (delta?.optString("type") == "thinking_delta") {
+                                    markFirst()
+                                }
+                            }
+                            "message_delta" -> {
+                                evt.optJSONObject("usage")?.let { u -> outTok = max(outTok, u.optInt("output_tokens", 0)) }
+                            }
+                        }
+                    }
+                }
+                return null to SseStreamReader.StreamResult(sb.toString(), ttft, true, inTok, outTok, 0, actualModel)
+            }
+            val body = resp.use { it.body?.string().orEmpty() }
+            return JSONObject(body) to null
+        }
+
         val payload = buildClaudeRequestPayload(text, modeCfg, systemPrompt, includeThinking = true)
-        val data: JSONObject = try {
-            postMessages(payload, effectiveTimeout)
+        val (data, sr) = try {
+            executeRequest(payload)
         } catch (exc: Exception) {
             if (payload.has("thinking") && isThinkingParamError(exc)) {
                 fallbackNote = "Paramètre de réflexion ignoré (non supporté par ce modèle)."
                 val noThink = buildClaudeRequestPayload(text, modeCfg, systemPrompt, includeThinking = false)
-                postMessages(noThink, effectiveTimeout)
+                executeRequest(noThink)
             } else if (fallbackModel.isNotEmpty() && isTransientOverloadError(exc)) {
                 val fbCfg = modeCfg.copy(model = fallbackModel, provider = LlmCommon.PROVIDER_CLAUDE)
                 val fbPayload = buildClaudeRequestPayload(text, fbCfg, systemPrompt, includeThinking = true)
                 usedModel = fallbackModel
                 fallbackNote = "Bascule auto vers $fallbackModel (surcharge $modelName)"
-                postMessages(fbPayload, effectiveTimeout)
+                executeRequest(fbPayload)
             } else {
                 throw exc
             }
         }
 
         val latencyMs = max(0L, clockMs() - startMs)
-        val rawOutput = extractClaudeText(data)
+        val rawOutput = sr?.text ?: data?.let { extractClaudeText(it) }.orEmpty()
         if (rawOutput.isBlank()) {
             throw RuntimeException("Réponse vide renvoyée par Claude.")
         }
         val finalText = LlmCommon.finalizeLlmOutput(text, rawOutput)
-        val usage = data.optJSONObject("usage")
+        val usage = data?.optJSONObject("usage")
         val outDetails = usage?.optJSONObject("output_tokens_details")
         return CorrectionResult(
             text = finalText,
-            model = data.optString("model", usedModel).ifBlank { usedModel },
+            model = sr?.model?.ifBlank { usedModel } ?: data?.optString("model", usedModel)?.ifBlank { usedModel } ?: usedModel,
             latencyMs = latencyMs,
-            inputTokens = usage?.optInt("input_tokens", 0) ?: 0,
-            outputTokens = usage?.optInt("output_tokens", 0) ?: 0,
-            thoughtTokens = outDetails?.optInt("thinking_tokens", 0) ?: 0,
+            inputTokens = sr?.inputTokens ?: (usage?.optInt("input_tokens", 0) ?: 0),
+            outputTokens = sr?.outputTokens ?: (usage?.optInt("output_tokens", 0) ?: 0),
+            thoughtTokens = sr?.thoughtTokens ?: (outDetails?.optInt("thinking_tokens", 0) ?: 0),
             finalSystemPrompt = systemPrompt,
             fallbackNote = fallbackNote,
             provider = LlmCommon.PROVIDER_CLAUDE,
             rawOutput = rawOutput,
+            ttftMs = sr?.ttftMs ?: 0L,
+            streamed = sr?.streamed ?: false,
         )
     }
 
@@ -236,10 +313,11 @@ class ClaudeClient(
         }
 
         private fun isTransientOverloadError(exc: Exception): Boolean {
+            if (exc is fr.tuxthographe.android.core.TtftTimeoutException) return true
             val status = (exc as? LlmApiException)?.statusCode ?: 0
             if (status in setOf(503, 504, 529)) return true
             val low = exc.message.orEmpty().lowercase()
-            return listOf("529", "503", "504", "overloaded", "timed out", "timeout").any { low.contains(it) }
+            return listOf("529", "503", "504", "overloaded", "timed out", "timeout", "ttft").any { low.contains(it) }
         }
 
         private fun isThinkingParamError(exc: Exception): Boolean {
