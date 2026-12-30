@@ -43,7 +43,7 @@ class HomeView(ctk.CTkScrollableFrame):
         cfg: AppConfig = self.app.config
 
         # Bannières discrètes non bloquantes (crash récent Q4.7 / mise à jour disponible)
-        self._banner_container = ctk.CTkFrame(self, fg_color="transparent")
+        self._banner_container = ctk.CTkFrame(self, fg_color="transparent", height=0)
         self._banner_container.pack(fill="x", padx=4, pady=(0, 8))
         self.refresh_banners()
 

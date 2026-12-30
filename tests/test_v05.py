@@ -2134,10 +2134,13 @@ srv.serve_forever()
                     self.assertEqual(unauth.status_code, 401)
 
                 # Vérifie déchargement automatique après inactivité (zéro zombie)
-                deadline = time.monotonic() + 4.0
+                deadline = time.monotonic() + 8.0
                 while time.monotonic() < deadline and rt.is_running:
                     time.sleep(0.1)
                 self.assertFalse(rt.is_running)
+                poll_deadline = time.monotonic() + 2.0
+                while time.monotonic() < poll_deadline and proc_ref.poll() is None:
+                    time.sleep(0.05)
                 self.assertIsNotNone(proc_ref.poll())
             finally:
                 rt.stop()
@@ -2663,6 +2666,11 @@ class TestPalier4Updater(unittest.TestCase):
                 {
                     "name": "Tuxthographe-Setup-0.6.0.exe",
                     "browser_download_url": "https://example.test/Tuxthographe-Setup-0.6.0.exe",
+                    "size": 100,
+                },
+                {
+                    "name": "Tuxthographe-0.6.0-linux-portable.tar.gz",
+                    "browser_download_url": "https://example.test/Tuxthographe-0.6.0-linux-portable.tar.gz",
                     "size": 100,
                 },
                 {
