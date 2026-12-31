@@ -1,4 +1,4 @@
-# Guide rapide Tuxthographe v0.5.0 (pour tes proches)
+# Guide rapide Tuxthographe v0.5.0
 
 Bienvenue ! Tuxthographe corrige tes fautes et t'aide à reformuler tes textes de façon naturelle, directement dans tes messages, mails et documents. Tout est pensé pour rester simple et respecter ta vie privée.
 
